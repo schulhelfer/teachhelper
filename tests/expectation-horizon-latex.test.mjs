@@ -40,14 +40,35 @@ test('task text is not italic when solutions are off', () => {
   assert.equal(plainText(result), 'Bestimme alle Nullstellen von f.');
 });
 
-test('tasks become hyphen bullets and formulas stay math runs', () => {
+test('tasks receive letter labels and formulas stay math runs', () => {
   const result = cleanExpectationHorizonLatexTask(
     'Untersuche $f(x)=x^2$.\n\\begin{tasks}\n\\task Skizziere den Graphen.\n\\task Bestimme die Nullstellen. \\lsg{$x=0$}\n\\end{tasks}'
   );
   const mathRuns = result.runs.filter((run) => run.math);
   assert.deepEqual(mathRuns.map((run) => run.text), ['f(x)=x^2']);
-  const bulletRuns = result.runs.filter((run) => run.list === 'hyphenBullet');
-  assert.deepEqual(bulletRuns.map((run) => run.text.trim()), ['Skizziere den Graphen.', 'Bestimme die Nullstellen.']);
+  assert.deepEqual(paragraphTexts(result), ['Untersuche f(x)=x^2.', '(a) Skizziere den Graphen.', '(b) Bestimme die Nullstellen.']);
+  assert.ok(result.runs.every((run) => !run.list));
+});
+
+test('inline items become hyphen bullets and each tasks block restarts at a', () => {
+  const result = cleanExpectationHorizonLatexTask([
+    '\\task Freie Teilaufgabe.',
+    '\\begin{tasks}(2)\\task Erste. \\begin{itemize}\\item[Eigene [Marke]] Eintrag. \\item $x^2$\\end{itemize}',
+    '\\task Zweite.\\end{tasks} Danach.',
+    '\\begin{tasks}\\task\nNeue Liste.\\end{tasks}',
+    '\\task Weitere freie Teilaufgabe.'
+  ].join('\n'));
+  assert.deepEqual(paragraphTexts(result), [
+    '(a) Freie Teilaufgabe.', '(a) Erste.', 'Eintrag.', 'x^2', '(b) Zweite.', 'Danach.', '(a) Neue Liste.', '(b) Weitere freie Teilaufgabe.'
+  ]);
+  const bullets = result.runs.filter((run) => run.list === 'hyphenBullet');
+  assert.deepEqual(bullets.map((run) => [run.text.trim(), run.math]), [['Eintrag.', false], ['x^2', true]]);
+});
+
+test('task letter labels continue from z to aa', () => {
+  const tasks = Array.from({ length: 28 }, (_, index) => `\\task Teil ${index + 1}.`).join('\n');
+  const result = cleanExpectationHorizonLatexTask(`\\begin{tasks}\n${tasks}\n\\end{tasks}`);
+  assert.deepEqual(paragraphTexts(result).slice(-3), ['(z) Teil 26.', '(aa) Teil 27.', '(ab) Teil 28.']);
 });
 
 test('lsg command content becomes a non-italic solution paragraph when solutions are on', () => {

@@ -32,15 +32,31 @@ async function importLatexIntoTemplate({ latex, includeSolutions }) {
   }));
   if (!imported) throw new Error(JSON.stringify(statuses));
   const prepared = await prepareDocxTemplate(app.expectationHorizonTemplateFile.bytes);
-  const entry = prepared.entries.find((item) => item.name === 'word/document.xml');
-  const doc = new DOMParser().parseFromString(new TextDecoder().decode(entry.data), 'application/xml');
+  const parseEntry = (name) => {
+    const entry = prepared.entries.find((item) => item.name === name);
+    return entry ? new DOMParser().parseFromString(new TextDecoder().decode(entry.data), 'application/xml') : null;
+  };
+  const doc = parseEntry('word/document.xml');
+  const numbering = parseEntry('word/numbering.xml');
+  const wordAttribute = (element, name = 'val') => element?.getAttributeNS(namespace, name);
+  const bulletMarker = (paragraph) => {
+    const numPr = paragraph.getElementsByTagNameNS(namespace, 'numPr')[0];
+    if (!numPr) return null;
+    const numberId = wordAttribute(children(numPr, 'numId')[0]);
+    const levelId = wordAttribute(children(numPr, 'ilvl')[0]);
+    const number = children(numbering.documentElement, 'num').find((node) => wordAttribute(node, 'numId') === numberId);
+    const abstractId = wordAttribute(children(number, 'abstractNumId')[0]);
+    const definition = children(numbering.documentElement, 'abstractNum').find((node) => wordAttribute(node, 'abstractNumId') === abstractId);
+    const level = children(definition, 'lvl').find((node) => wordAttribute(node, 'ilvl') === levelId);
+    return wordAttribute(children(level, 'lvlText')[0]);
+  };
   const [, firstTaskRow] = children(doc.getElementsByTagNameNS(namespace, 'tbl')[0], 'tr');
   const contentCell = children(firstTaskRow, 'tc')[1];
   return children(contentCell, 'p')
     .map((paragraph) => ({
       text: [...paragraph.getElementsByTagNameNS(namespace, 't')].map((text) => text.textContent).join(''),
       italic: paragraph.getElementsByTagNameNS(namespace, 'i').length > 0,
-      bullet: paragraph.getElementsByTagNameNS(namespace, 'numPr').length > 0,
+      bullet: bulletMarker(paragraph),
     }))
     .filter((paragraph) => paragraph.text);
 }
@@ -59,8 +75,15 @@ const latex = [
   'Aussage: ',
   '-\tAnarchie wirkt befreiend.',
   '}',
-  '\\liniert[3cm]{Lösung auf Linien.}',
-  'Begründe deine Antwort.',
+  '\\liniert[3cm]{',
+  '\\begin{itemize}',
+  '\\item Kohärente Argumentation',
+  '\\item Bezug auf Fachwissen, z.\\,B. aus dem Unterricht',
+  '\\item Offenlegung der Bewertungsmaßstäbe',
+  '\\item Markierung der eigenen Position',
+  '\\end{itemize}',
+  '}',
+  '\\begin{tasks}(2)\\task Erste Teilaufgabe. \\task Zweite Teilaufgabe.\\end{tasks} Begründe deine Antwort.',
   '\\end{Aufgabe}',
 ].join('\n');
 
@@ -69,28 +92,35 @@ test('LaTeX-Zeilenumbrüche und Lösungen erscheinen als eigene Absätze im EWH'
   await t.test('mit Lösungen', async () => {
     const paragraphs = await evaluate(importLatexIntoTemplate, { latex, includeSolutions: true });
     assert.deepEqual(paragraphs, [
-      { text: 'Erste Zeile', italic: true, bullet: false },
-      { text: 'zweite Zeile', italic: true, bullet: false },
-      { text: 'dritte Zeile.', italic: true, bullet: false },
-      { text: 'Neuer Absatz.', italic: true, bullet: false },
-      { text: 'Lösung eins', italic: false, bullet: false },
-      { text: 'Lösung zwei', italic: false, bullet: false },
-      { text: 'Beschreibung:', italic: false, bullet: false },
-      { text: 'Ketten werden von religiösen Symbolen festgehalten', italic: false, bullet: true },
-      { text: 'Aussage:', italic: false, bullet: false },
-      { text: 'Anarchie wirkt befreiend.', italic: false, bullet: true },
-      { text: 'Lösung auf Linien.', italic: false, bullet: false },
-      { text: 'Begründe deine Antwort.', italic: true, bullet: false },
+      { text: 'Erste Zeile', italic: true, bullet: null },
+      { text: 'zweite Zeile', italic: true, bullet: null },
+      { text: 'dritte Zeile.', italic: true, bullet: null },
+      { text: 'Neuer Absatz.', italic: true, bullet: null },
+      { text: 'Lösung eins', italic: false, bullet: null },
+      { text: 'Lösung zwei', italic: false, bullet: null },
+      { text: 'Beschreibung:', italic: false, bullet: null },
+      { text: 'Ketten werden von religiösen Symbolen festgehalten', italic: false, bullet: '-' },
+      { text: 'Aussage:', italic: false, bullet: null },
+      { text: 'Anarchie wirkt befreiend.', italic: false, bullet: '-' },
+      { text: 'Kohärente Argumentation', italic: false, bullet: '-' },
+      { text: 'Bezug auf Fachwissen, z. B. aus dem Unterricht', italic: false, bullet: '-' },
+      { text: 'Offenlegung der Bewertungsmaßstäbe', italic: false, bullet: '-' },
+      { text: 'Markierung der eigenen Position', italic: false, bullet: '-' },
+      { text: '(a) Erste Teilaufgabe.', italic: true, bullet: null },
+      { text: '(b) Zweite Teilaufgabe.', italic: true, bullet: null },
+      { text: 'Begründe deine Antwort.', italic: true, bullet: null },
     ]);
   });
   await t.test('ohne Lösungen', async () => {
     const paragraphs = await evaluate(importLatexIntoTemplate, { latex, includeSolutions: false });
     assert.deepEqual(paragraphs, [
-      { text: 'Erste Zeile', italic: false, bullet: false },
-      { text: 'zweite Zeile', italic: false, bullet: false },
-      { text: 'dritte Zeile.', italic: false, bullet: false },
-      { text: 'Neuer Absatz.', italic: false, bullet: false },
-      { text: 'Begründe deine Antwort.', italic: false, bullet: false },
+      { text: 'Erste Zeile', italic: false, bullet: null },
+      { text: 'zweite Zeile', italic: false, bullet: null },
+      { text: 'dritte Zeile.', italic: false, bullet: null },
+      { text: 'Neuer Absatz.', italic: false, bullet: null },
+      { text: '(a) Erste Teilaufgabe.', italic: false, bullet: null },
+      { text: '(b) Zweite Teilaufgabe.', italic: false, bullet: null },
+      { text: 'Begründe deine Antwort.', italic: false, bullet: null },
     ]);
   });
 });

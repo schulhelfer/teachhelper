@@ -1,7 +1,10 @@
+import { formatGradeSubTaskLetter } from "../../shared/school-data/grade-test-tasks.js";
+
 const EXPECTATION_HORIZON_LATEX_SOLUTION_START = "\uE000";
 const EXPECTATION_HORIZON_LATEX_SOLUTION_END = "\uE001";
 const EXPECTATION_HORIZON_LATEX_LINE_BREAK = "\uE002";
 const EXPECTATION_HORIZON_LATEX_MARKER_PATTERN = /[\uE000-\uE002]/g;
+const EXPECTATION_HORIZON_LATEX_TASK_ARGUMENT_DELIMITERS = { "[": "]", "(": ")", "{": "}" };
 
 function findExpectationHorizonLatexMatchingBrace(text, openIndex) {
   let depth = 0;
@@ -146,17 +149,19 @@ function normalizeExpectationHorizonLatexCellText(text, options = {}) {
   return trimEdges ? normalized.trim() : normalized;
 }
 
-function skipExpectationHorizonLatexOptionalArguments(source, start) {
+function skipExpectationHorizonLatexOptionalArguments(source, start, delimiters = { "[": "]" }) {
   let next = start;
   while (next < source.length) {
     let probe = next;
     while (probe < source.length && /\s/.test(source[probe])) {
       probe += 1;
     }
-    if (source[probe] !== "[") {
+    const openChar = source[probe];
+    const closeChar = delimiters[openChar];
+    if (!closeChar) {
       break;
     }
-    const close = findExpectationHorizonLatexMatchingDelimiter(source, probe, "[", "]");
+    const close = findExpectationHorizonLatexMatchingDelimiter(source, probe, openChar, closeChar);
     if (close < 0) {
       break;
     }
@@ -195,6 +200,45 @@ function processExpectationHorizonLatexSolutionCommands(text, includeSolutions) 
   return result + source.slice(cursor);
 }
 
+function formatExpectationHorizonLatexLists(source) {
+  const listToken = /\\(?:(begin|end)\{(tasks|itemize|enumerate|description)\}|(item|task)(?![a-zA-Z]))/g;
+  const taskIndices = [0];
+  let result = "";
+  let cursor = 0;
+  for (const match of source.matchAll(listToken)) {
+    if (match.index < cursor || isExpectationHorizonLatexEscapedAt(source, match.index)) {
+      continue;
+    }
+    const [, boundary, environment, command] = match;
+    result += source.slice(cursor, match.index);
+    cursor = match.index + match[0].length;
+    const isTaskList = environment === "tasks";
+    if (boundary === "begin" || command) {
+      const delimiters = isTaskList || command === "task" ? EXPECTATION_HORIZON_LATEX_TASK_ARGUMENT_DELIMITERS : undefined;
+      cursor = skipExpectationHorizonLatexOptionalArguments(source, cursor, delimiters);
+    }
+    if (command) {
+      while (cursor < source.length && /\s/.test(source[cursor])) {
+        cursor += 1;
+      }
+    }
+    if (isTaskList && boundary === "begin") {
+      taskIndices.push(0);
+    } else if (isTaskList && taskIndices.length > 1) {
+      taskIndices.pop();
+    }
+    if (command === "task") {
+      const level = taskIndices.length - 1;
+      const letter = formatGradeSubTaskLetter(taskIndices[level]);
+      taskIndices[level] += 1;
+      result += `\n(${letter}) `;
+    } else {
+      result += command === "item" ? "\n- " : "\n";
+    }
+  }
+  return result + source.slice(cursor);
+}
+
 function preprocessExpectationHorizonLatexTask(text, includeSolutions = false) {
   let result = String(text || "")
     .replace(/\r\n?/g, "\n")
@@ -213,10 +257,9 @@ function preprocessExpectationHorizonLatexTask(text, includeSolutions = false) {
   }
   result = processExpectationHorizonLatexSolutionCommands(result, includeSolutions);
   result = removeExpectationHorizonLatexEnvironmentWithContent(result, "tikzpicture");
-  result = stripExpectationHorizonLatexEnvironmentMarkers(result, "tasks")
-    .replace(/\\task\b(?:\s*\[[^\]]*\]|\s*\([^)]*\)|\s*\{[^{}]*\})*/g, "\n- ");
   result = stripExpectationHorizonLatexEnvironmentMarkers(result, "minipage");
   result = removeExpectationHorizonLatexCommandWithArguments(result, "includegraphics");
+  result = formatExpectationHorizonLatexLists(result);
   return normalizeExpectationHorizonLatexCellText(result)
     .split("\n")
     .join(`\n${EXPECTATION_HORIZON_LATEX_LINE_BREAK}\n`);
