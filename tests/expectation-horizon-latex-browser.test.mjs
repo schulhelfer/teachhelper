@@ -59,6 +59,8 @@ const latex = [
   'Aussage: ',
   '-\tAnarchie wirkt befreiend.',
   '}',
+  '\\liniert[3cm]{Lösung auf Linien.}',
+  'Begründe deine Antwort.',
   '\\end{Aufgabe}',
 ].join('\n');
 
@@ -77,6 +79,8 @@ test('LaTeX-Zeilenumbrüche und Lösungen erscheinen als eigene Absätze im EWH'
       { text: 'Ketten werden von religiösen Symbolen festgehalten', italic: false, bullet: true },
       { text: 'Aussage:', italic: false, bullet: false },
       { text: 'Anarchie wirkt befreiend.', italic: false, bullet: true },
+      { text: 'Lösung auf Linien.', italic: false, bullet: false },
+      { text: 'Begründe deine Antwort.', italic: true, bullet: false },
     ]);
   });
   await t.test('ohne Lösungen', async () => {
@@ -86,6 +90,7 @@ test('LaTeX-Zeilenumbrüche und Lösungen erscheinen als eigene Absätze im EWH'
       { text: 'zweite Zeile', italic: false, bullet: false },
       { text: 'dritte Zeile.', italic: false, bullet: false },
       { text: 'Neuer Absatz.', italic: false, bullet: false },
+      { text: 'Begründe deine Antwort.', italic: false, bullet: false },
     ]);
   });
 });

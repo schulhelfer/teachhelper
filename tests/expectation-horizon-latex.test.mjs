@@ -75,6 +75,21 @@ test('optional arguments around lsg are dropped when solutions are on', () => {
   assert.equal(solutionRun.italic, false);
 });
 
+test('liniert contributes only its mandatory argument to the solution paragraphs', () => {
+  const source = 'Aufgabe. \\liniert[3cm] {Ergebnis {mit $x^2$}.}[1] (Hinweis.) \\lsg{Andere Lösung.}';
+  const withSolutions = cleanExpectationHorizonLatexTask(source, { includeSolutions: true });
+  assert.deepEqual(paragraphTexts(withSolutions), ['Aufgabe.', 'Ergebnis mit x^2.', '(Hinweis.)', 'Andere Lösung.']);
+  assert.deepEqual(withSolutions.runs.filter((run) => run.math).map((run) => run.text), ['x^2']);
+  const [solutionRun] = runsContaining(withSolutions, /^Ergebnis/);
+  assert.equal(solutionRun.italic, false);
+  assert.equal(solutionRun.paragraphBreak, true);
+  assert.equal(runsContaining(withSolutions, /Hinweis/)[0].italic, true);
+
+  const withoutSolutions = cleanExpectationHorizonLatexTask(source, { includeSolutions: false });
+  assert.deepEqual(paragraphTexts(withoutSolutions), ['Aufgabe. (Hinweis.)']);
+  assert.ok(withoutSolutions.runs.every((run) => !run.italic && !run.math));
+});
+
 test('lsg environment content is inserted as solution paragraph when solutions are on', () => {
   const result = cleanExpectationHorizonLatexTask(
     'Gib an.\n\\begin{lsg}\nWeil \\textbf{so}.\n\\end{lsg}\nFertig.',
@@ -91,7 +106,7 @@ test('lsg environment content is inserted as solution paragraph when solutions a
 
 test('similarly named commands and marker characters are not treated as solutions', () => {
   const result = cleanExpectationHorizonLatexTask(
-    'Text \\lsgfoo{x} weiter \uE000Kein Marker\uE001.',
+    'Text \\lsgfoo{x} weiter \\liniertExtra{x} \uE000Kein Marker\uE001.',
     { includeSolutions: true }
   );
   assert.ok(result.runs.every((run) => run.italic === true && run.paragraphBreak === false));

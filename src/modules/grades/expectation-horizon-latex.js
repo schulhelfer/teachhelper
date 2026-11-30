@@ -165,40 +165,34 @@ function skipExpectationHorizonLatexOptionalArguments(source, start) {
   return next;
 }
 
-function wrapExpectationHorizonLatexSolutionCommands(text) {
+function processExpectationHorizonLatexSolutionCommands(text, includeSolutions) {
   const source = String(text || "");
-  const needle = "\\lsg";
+  const commandPattern = includeSolutions ? /\\(?:lsg|liniert)(?![a-zA-Z])/g : /\\liniert(?![a-zA-Z])/g;
   let result = "";
   let cursor = 0;
-  while (cursor < source.length) {
-    const index = source.indexOf(needle, cursor);
-    if (index < 0) {
-      result += source.slice(cursor);
-      break;
-    }
-    const afterName = index + needle.length;
-    if (/[a-zA-Z]/.test(source[afterName] || "")) {
-      result += source.slice(cursor, afterName);
-      cursor = afterName;
+  for (const match of source.matchAll(commandPattern)) {
+    const index = match.index;
+    if (index < cursor) {
       continue;
     }
+    const afterName = index + match[0].length;
     let openIndex = skipExpectationHorizonLatexOptionalArguments(source, afterName);
     while (openIndex < source.length && /\s/.test(source[openIndex])) {
       openIndex += 1;
     }
     const closeIndex = source[openIndex] === "{" ? findExpectationHorizonLatexMatchingBrace(source, openIndex) : -1;
     if (closeIndex < 0) {
-      result += source.slice(cursor, afterName);
-      cursor = afterName;
       continue;
     }
-    result += source.slice(cursor, index)
-      + EXPECTATION_HORIZON_LATEX_SOLUTION_START
+    result += source.slice(cursor, index);
+    result += includeSolutions
+      ? EXPECTATION_HORIZON_LATEX_SOLUTION_START
       + source.slice(openIndex + 1, closeIndex)
-      + EXPECTATION_HORIZON_LATEX_SOLUTION_END;
+      + EXPECTATION_HORIZON_LATEX_SOLUTION_END
+      : " ";
     cursor = skipExpectationHorizonLatexOptionalArguments(source, closeIndex + 1);
   }
-  return result;
+  return result + source.slice(cursor);
 }
 
 function preprocessExpectationHorizonLatexTask(text, includeSolutions = false) {
@@ -213,11 +207,11 @@ function preprocessExpectationHorizonLatexTask(text, includeSolutions = false) {
       EXPECTATION_HORIZON_LATEX_SOLUTION_START,
       EXPECTATION_HORIZON_LATEX_SOLUTION_END
     );
-    result = wrapExpectationHorizonLatexSolutionCommands(result);
   } else {
     result = removeExpectationHorizonLatexEnvironmentWithContent(result, "lsg");
     result = removeExpectationHorizonLatexCommandWithArguments(result, "lsg");
   }
+  result = processExpectationHorizonLatexSolutionCommands(result, includeSolutions);
   result = removeExpectationHorizonLatexEnvironmentWithContent(result, "tikzpicture");
   result = stripExpectationHorizonLatexEnvironmentMarkers(result, "tasks")
     .replace(/\\task\b(?:\s*\[[^\]]*\]|\s*\([^)]*\)|\s*\{[^{}]*\})*/g, "\n- ");
