@@ -319,7 +319,7 @@ printf 'Alle Druckaufträge übergeben. ZIP-Datei, Druckskripte und Dateiliste g
 
 export function createExpectationHorizonPrintBundle({
   zipFileName = "Erwartungshorizonte.zip",
-  folderName = "KA-Kurs-unbekannt-1-unbekannt",
+  folderName = "KA-Kurs-1",
   fileNames,
   platform = detectExpectationHorizonPrintPlatform(),
   batchId = Array.from(globalThis.crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("")

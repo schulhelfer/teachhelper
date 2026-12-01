@@ -1795,6 +1795,7 @@ function removeUnusedWordTableRowsForReplacement(targetRows, replacement) {
 
 function remapWordTableSectionRows(doc, table, targetRows, replacement, endRow) {
   if (!replacement.sourceRowIndices || !targetRows.length) return;
+  const namespace = getWordNamespace(doc);
   const sourceRows = targetRows.map((row) => row.cloneNode(true));
   const rows = replacement.sourceRowIndices.map((indices) => {
     const sources = indices.map((index) => sourceRows[index]).filter(Boolean);
@@ -1802,8 +1803,15 @@ function remapWordTableSectionRows(doc, table, targetRows, replacement, endRow) 
     const cells = getChildElementsByLocalName(row, "tc");
     if (!sources.length) {
       cells.forEach((cell) => {
+        const sourceParagraph = getChildElementsByLocalName(cell, "p")[0];
+        const paragraphProperties = getChildElementsByLocalName(sourceParagraph, "pPr")[0];
+        const paragraph = doc.createElementNS(namespace, "w:p");
+        if (paragraphProperties) {
+          paragraph.append(paragraphProperties.cloneNode(true));
+          removeWordCellNumbering(paragraph);
+        }
         Array.from(cell.children).filter((child) => child.localName !== "tcPr").forEach((child) => child.remove());
-        setWordCellText(doc, cell, "");
+        cell.append(paragraph);
       });
     } else {
       sources.slice(1).forEach((source) => {

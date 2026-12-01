@@ -11,7 +11,7 @@ async function importLatexIntoTemplate({ latex, includeSolutions }) {
     await fetch('/src/modules/grades/expectation-horizon-template.docx')
   ).arrayBuffer());
   const values = {
-    testTasks: [{ id: 't1', title: 'Aufgabe 1', afb: 'I', maxBe: 4, customCompetenceText: '' }],
+    testTasks: [{ id: 't1', subTasks: [{ id: 'a', maxBe: 2 }, { id: 'b', maxBe: 2 }] }],
   };
   const statuses = [];
   const app = Object.create(GradesApp.prototype);
@@ -21,7 +21,10 @@ async function importLatexIntoTemplate({ latex, includeSolutions }) {
     getCurrentExpectationHorizonTemplateBytes: async () => templateBytes,
     getCurrentExpectationHorizonTemplateName: () => 'EWH.docx',
     showConfirmMessage: async () => false,
-    storeTemporaryExpectationHorizonTemplateFile: () => true,
+    storeTemporaryExpectationHorizonTemplateFile(template) {
+      this.expectationHorizonTemplateFile = template;
+      return true;
+    },
     setExpectationHorizonStatus: (message, type) => statuses.push({ message, type }),
     setExpectationHorizonFileName() {},
     syncExpectationHorizonGenerateState() {},
@@ -50,9 +53,8 @@ async function importLatexIntoTemplate({ latex, includeSolutions }) {
     const level = children(definition, 'lvl').find((node) => wordAttribute(node, 'ilvl') === levelId);
     return wordAttribute(children(level, 'lvlText')[0]);
   };
-  const [, firstTaskRow] = children(doc.getElementsByTagNameNS(namespace, 'tbl')[0], 'tr');
-  const contentCell = children(firstTaskRow, 'tc')[1];
-  return children(contentCell, 'p')
+  const taskRows = children(doc.getElementsByTagNameNS(namespace, 'tbl')[0], 'tr').slice(1, -1);
+  return taskRows.flatMap((row) => children(children(row, 'tc')[1], 'p'))
     .map((paragraph) => ({
       text: [...paragraph.getElementsByTagNameNS(namespace, 't')].map((text) => text.textContent).join(''),
       italic: paragraph.getElementsByTagNameNS(namespace, 'i').length > 0,
@@ -106,8 +108,8 @@ test('LaTeX-Zeilenumbrüche und Lösungen erscheinen als eigene Absätze im EWH'
       { text: 'Bezug auf Fachwissen, z. B. aus dem Unterricht', italic: false, bullet: '-' },
       { text: 'Offenlegung der Bewertungsmaßstäbe', italic: false, bullet: '-' },
       { text: 'Markierung der eigenen Position', italic: false, bullet: '-' },
-      { text: '(a) Erste Teilaufgabe.', italic: true, bullet: null },
-      { text: '(b) Zweite Teilaufgabe.', italic: true, bullet: null },
+      { text: 'Erste Teilaufgabe.', italic: true, bullet: null },
+      { text: 'Zweite Teilaufgabe.', italic: true, bullet: null },
       { text: 'Begründe deine Antwort.', italic: true, bullet: null },
     ]);
   });
@@ -118,8 +120,8 @@ test('LaTeX-Zeilenumbrüche und Lösungen erscheinen als eigene Absätze im EWH'
       { text: 'zweite Zeile', italic: false, bullet: null },
       { text: 'dritte Zeile.', italic: false, bullet: null },
       { text: 'Neuer Absatz.', italic: false, bullet: null },
-      { text: '(a) Erste Teilaufgabe.', italic: false, bullet: null },
-      { text: '(b) Zweite Teilaufgabe.', italic: false, bullet: null },
+      { text: 'Erste Teilaufgabe.', italic: false, bullet: null },
+      { text: 'Zweite Teilaufgabe.', italic: false, bullet: null },
       { text: 'Begründe deine Antwort.', italic: false, bullet: null },
     ]);
   });

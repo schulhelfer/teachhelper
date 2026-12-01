@@ -126,29 +126,36 @@ test('DOCX task content follows stable IDs when splitting, removing and joining 
         header: 'Erwartete Prüfungsleistungen', values: ['Inhalt Aufgabe eins', 'Inhalt Aufgabe zwei'],
       }]),
     });
-    const readRows = async (data) => {
+    const readTable = async (data) => {
       const entry = (await prepareDocxTemplate(data)).entries.find((item) => item.name === 'word/document.xml');
       const doc = new DOMParser().parseFromString(new TextDecoder().decode(entry.data), 'application/xml');
-      return [...doc.getElementsByTagNameNS('*', 'tbl')[0].children].filter((node) => node.localName === 'tr')
-        .slice(1, -1).map((row) => [...row.children].filter((node) => node.localName === 'tc')
-          .map((cell) => [...cell.getElementsByTagNameNS('*', 't')].map((node) => node.textContent).join('')));
+      const namespace = doc.documentElement.namespaceURI;
+      const cells = [...doc.getElementsByTagNameNS(namespace, 'tbl')[0].children]
+        .filter((node) => node.localName === 'tr').slice(1, -1)
+        .map((row) => [...row.children].filter((node) => node.localName === 'tc'));
+      return {
+        rows: cells.map((row) => row.map((cell) => [...cell.getElementsByTagNameNS(namespace, 't')]
+          .map((node) => node.textContent).join(''))),
+        alignment: cells.map((row) => row.map((cell) => cell.getElementsByTagNameNS(namespace, 'jc')[0]
+          ?.getAttributeNS(namespace, 'val') ?? null)),
+      };
     };
     const generate = async () => {
       const draft = app.gradesEntryDraft;
-      return readRows(await createDocxFromPreparedTemplate(await prepareDocxTemplate(draft.expectationHorizonTemplateFile.bytes), {}, {
+      return readTable(await createDocxFromPreparedTemplate(await prepareDocxTemplate(draft.expectationHorizonTemplateFile.bytes), {}, {
         tableColumnReplacements: app.buildExpectationHorizonTaskTemplateColumnReplacements(draft.testTasks, draft.expectationHorizonTemplateFile),
       }));
     };
     h.reset(tasks, {}, { name: 'Vorlage.docx', bytes: [...bytes] });
     app.addGradeTestSubTask('main');
     app.addGradeTestSubTask('main');
-    const split = await generate();
+    const { rows: split, alignment } = await generate();
     const child = app.gradesEntryDraft.testTasks[0].subTasks[1];
     child.maxBe = 3;
     app.removeGradeTestTask('single');
-    const removed = await generate();
+    const { rows: removed } = await generate();
     app.mergeGradeTestSubTasks('main');
-    const joined = await generate();
+    const { rows: joined } = await generate();
     const splitTemplate = await createDocxFromPreparedTemplate(await prepareDocxTemplate(base), {}, {
       tableColumnReplacements: app.buildExpectationHorizonTaskTemplateColumnReplacements([
         { id: 'main', subTasks: [{ id: 'main-part-1', maxBe: 3 }, { id: 'main-part-2', maxBe: 5 }] },
@@ -157,20 +164,21 @@ test('DOCX task content follows stable IDs when splitting, removing and joining 
     const splitTasks = [{ id: 'main', subTasks: [{ id: 'main-part-1', maxBe: 3 }, { id: 'main-part-2', maxBe: 5 }] }];
     h.reset(splitTasks, {}, { name: 'Teilaufgaben.docx', bytes: [...splitTemplate], taskRowIds: ['main-part-1', 'main-part-2'] });
     app.mergeGradeTestSubTasks('main');
-    const joinedContents = await generate();
+    const { rows: joinedContents } = await generate();
     h.reset(splitTasks, {}, { name: 'Teilaufgaben.docx', bytes: [...splitTemplate], taskRowIds: ['main-part-1', 'main-part-2'] });
     app.removeGradeTestTask('main-part-2');
     app.addGradeTestSubTask('main');
-    const replacementPart = await generate();
+    const { rows: replacementPart } = await generate();
     h.reset(tasks);
     app.expectationHorizonTemplateFile = { name: 'Fremde Vorlage.docx', bytes: [...bytes], taskRowIds: ['unrelated'] };
     app.addGradeTestSubTask('main');
     const unrelatedTemplateIgnored = app.gradesEntryDraft.expectationHorizonTemplateFile === null;
-    return { split, removed, joined, joinedContents, replacementPart, unrelatedTemplateIgnored };
+    return { split, alignment, removed, joined, joinedContents, replacementPart, unrelatedTemplateIgnored };
   });
   assert.deepEqual(result.split.map((row) => [row[0], row[1]]), [
     ['(1a)', 'Inhalt Aufgabe eins'], ['(1b)', ''], ['(2)', 'Inhalt Aufgabe zwei'],
   ]);
+  assert.deepEqual(result.alignment[1], ['center', null, 'center', 'center', 'center']);
   assert.deepEqual(result.removed.map((row) => [row[0], row[1]]), [['(1a)', 'Inhalt Aufgabe eins'], ['(1b)', '']]);
   assert.deepEqual(result.joined.map((row) => [row[0], row[1]]), [['(1)', 'Inhalt Aufgabe eins']]);
   assert.equal(result.joined[0][3], '8');
@@ -223,6 +231,133 @@ test('LaTeX import refuses omitted main tasks and imports all content when exten
   assert.deepEqual(result.rows.map((row) => [row[0], row[1]]), [
     ['(1a)', 'Inhalt eins'], ['(1b)', ''], ['(2)', 'Inhalt zwei'], ['(3)', 'Inhalt drei'],
   ]);
+});
+
+test('LaTeX subtasks keep the BE table and the personalized EWH in sync', { timeout: 60000 }, async (t) => {
+  const evaluate = await openDomBrowser(t);
+  const result = await evaluate(async () => {
+    const { createSubtaskHarness } = await import('/tests/helpers/grades-subtask-harness.mjs');
+    const { readEwhDocx } = await import('/tests/helpers/ewh-docx.mjs');
+    const { prepareDocxTemplate } = await import('/src/shared/docx-template.js');
+    const h = await createSubtaskHarness();
+    const { app, content, course, students } = h;
+    const studentId = students[0].id;
+    const base = new Uint8Array(await (await fetch('/src/modules/grades/expectation-horizon-template.docx')).arrayBuffer());
+    const initialTasks = [{ id: 'plain' }, { id: 'split', maxBe: 10, afb: 'II' }, { id: 'extra', maxBe: 4 }];
+    const initialEntries = { [studentId]: { testScores: { extra: 2 } } };
+    const activeTemplate = { name: 'Vorlage.docx', bytes: base, taskRowIds: ['plain', 'split', 'extra'] };
+    const statuses = [];
+    const downloads = [];
+    let updateTable = false;
+    let failDocx = false;
+    Object.assign(app, {
+      showConfirmMessage: async () => updateTable,
+      setExpectationHorizonStatus: (message, type) => statuses.push({ message, type }),
+      setExpectationHorizonFileName() {},
+      syncExpectationHorizonGenerateState() {},
+      yieldToBrowser: async () => {},
+      getCurrentExpectationHorizonTemplateBytes: async () => failDocx ? new Uint8Array([0]) : app.expectationHorizonTemplateFile.bytes,
+      getExpectationHorizonCourseContext: () => ({ ready: true, course, students, values: app.gradesEntryDraft }),
+      expectationHorizonIncludePercentile: false,
+      expectationHorizonIncludePercentBoundaries: false,
+      downloadBytes: (bytes) => downloads.push(bytes),
+    });
+    const file = new File([[
+      '\\begin{Aufgabe}[BE: 4]Einfache Aufgabe\\end{Aufgabe}',
+      '\\begin{Aufgabe}[BE: 10]Gemeinsamer Kontext',
+      '\\begin{tasks}(2)',
+      '\\task Teil A % \\task Kommentar',
+      '\\task Teil B',
+      '\\task Teil C',
+      '\\end{tasks}Gemeinsamer Schluss',
+      '\\end{Aufgabe}',
+    ].join('\n')], 'Aufgaben.tex');
+    const attempt = async () => {
+      const before = JSON.stringify(app.gradesEntryDraft);
+      const template = app.expectationHorizonTemplateFile;
+      const accepted = await app.addExpectationHorizonLatexFileToTemplate(file);
+      return {
+        accepted,
+        unchanged: before === JSON.stringify(app.gradesEntryDraft) && template === app.expectationHorizonTemplateFile,
+        status: statuses.at(-1),
+      };
+    };
+    h.reset(initialTasks, initialEntries, activeTemplate);
+    const needsStructure = await attempt();
+    updateTable = true;
+    h.reset(initialTasks, { [studentId]: { testScores: { split: 0 } } }, activeTemplate);
+    const hasScores = await attempt();
+    h.reset(initialTasks, initialEntries, activeTemplate);
+    failDocx = true;
+    const invalidDocx = await attempt();
+    failDocx = false;
+    const imported = await attempt();
+    if (!imported.accepted) throw new Error(imported.status.message);
+
+    const { testTasks } = app.gradesEntryDraft;
+    const partIds = testTasks[1].subTasks.map((task) => task.id);
+    const maxInput = (id) => [...content.querySelectorAll('input[data-grade-test-task-field="maxBe"]')]
+      .find((input) => input.dataset.taskId === id);
+    const blankInputs = partIds.map((id) => maxInput(id).value);
+    const maxValues = testTasks[1].subTasks.map((task) => task.maxBe);
+    const templateDownload = await app.buildCurrentExpectationHorizonDialogTemplateDownload();
+    const template = await readEwhDocx(templateDownload.bytes);
+    const prepared = await prepareDocxTemplate(templateDownload.bytes);
+    const documentXml = prepared.entries.find((entry) => entry.name === 'word/document.xml');
+    const doc = new DOMParser().parseFromString(new TextDecoder().decode(documentXml.data), 'application/xml');
+    const namespace = doc.documentElement.namespaceURI;
+    const table = doc.getElementsByTagNameNS(namespace, 'tbl')[0];
+    const cRow = table.getElementsByTagNameNS(namespace, 'tr')[4];
+    const cAlignment = [...cRow.getElementsByTagNameNS(namespace, 'tc')].map((cell) => (
+      cell.getElementsByTagNameNS(namespace, 'jc')[0]?.getAttributeNS(namespace, 'val') ?? null
+    ));
+
+    partIds.forEach((id, index) => {
+      maxInput(id).value = String([2, 3, 5][index]);
+      h.input(id).value = String([1, 2, 4][index]);
+    });
+    h.input('plain').value = '3';
+    const scoresCommitted = app.commitVisibleGradeInputs({ requireTestTaskValues: true });
+    const scoresBeforeReimport = app.gradesEntryDraft.entries[studentId].testScores;
+    const reimport = await attempt();
+    updateTable = false;
+    const ewhOnly = await attempt();
+    const finalTasks = app.gradesEntryDraft.testTasks;
+    const finalScores = app.gradesEntryDraft.entries[studentId].testScores;
+    await app.generateExpectationHorizons();
+    if (!downloads.length) throw new Error(statuses.at(-1).message);
+    const archive = await prepareDocxTemplate(downloads[0]);
+    const personalized = await readEwhDocx(archive.entries.find((entry) => entry.name.endsWith('.docx')).data);
+    return {
+      needsStructure, hasScores, invalidDocx, imported, blankInputs, maxValues, cAlignment,
+      templateRows: template.rows, personalizedRows: personalized.rows, scoresCommitted, reimport, ewhOnly,
+      stableIds: finalTasks[1].subTasks.every((part, index) => part.id === partIds[index]),
+      finalScores, scoresBeforeReimport,
+    };
+  });
+  assert.equal(result.needsStructure.accepted, false);
+  assert.equal(result.hasScores.accepted, false);
+  assert.equal(result.invalidDocx.accepted, false);
+  assert.ok(result.needsStructure.unchanged && result.hasScores.unchanged && result.invalidDocx.unchanged);
+  assert.match(result.needsStructure.status.message, /Aufgabe 2.*BE-Tabelle ergänzen/);
+  assert.match(result.hasScores.status.message, /Aufgabe 2.*BE2 als Gesamtwert/);
+  assert.match(result.imported.status.message, /3 Teilaufgaben/);
+  assert.deepEqual(result.blankInputs, ['', '', '']);
+  assert.deepEqual(result.maxValues, [null, null, null]);
+  assert.deepEqual(result.cAlignment, ['center', null, 'center', 'center', 'center']);
+  assert.deepEqual(result.templateRows.slice(1, -1), [
+    ['(1)', 'Einfache Aufgabe', '', '4', ''],
+    ['(2a)', 'Gemeinsamer KontextTeil A', 'II', '', ''],
+    ['(2b)', 'Teil B', '', '', ''],
+    ['(2c)', 'Teil CGemeinsamer Schluss', '', '', ''],
+    ['(3)', '', '', '4', ''],
+  ]);
+  assert.ok(result.scoresCommitted && result.reimport.accepted && result.ewhOnly.accepted && result.stableIds);
+  assert.deepEqual(result.finalScores, result.scoresBeforeReimport);
+  assert.deepEqual(result.personalizedRows.slice(1, -1).map((row) => [row[0], row[3], row[4]]), [
+    ['(1)', '4', '3'], ['(2a)', '2', '1'], ['(2b)', '3', '2'], ['(2c)', '5', '4'], ['(3)', '4', '2'],
+  ]);
+  assert.deepEqual(result.personalizedRows.at(-1).slice(3), ['18', '12']);
 });
 
 test('main task follow-up and competences apply to all parts and lock the part buttons', { timeout: 60000 }, async (t) => {

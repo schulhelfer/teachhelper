@@ -77,11 +77,11 @@ async function buildDocuments(scenario) {
     getGradeStudentLegalDisplayName: (student) => student.firstName,
     getActiveGradeTestContext: () => ({ draft: values }),
     showConfirmMessage: async () => Boolean(scenario.updateGradeTable),
-    updateGradeTestContextTasks(updatedTasks) {
-      values.testTasks = updatedTasks;
+    storeTemporaryExpectationHorizonTemplateFile(template, options) {
+      app.expectationHorizonTemplateFile = template;
+      values.testTasks = options.testTasks ?? values.testTasks;
       return true;
     },
-    storeTemporaryExpectationHorizonTemplateFile: () => true,
     setExpectationHorizonStatus: (message, type) => statuses.push({ message, type }),
     setExpectationHorizonFileName() {},
     syncExpectationHorizonGenerateState() {},

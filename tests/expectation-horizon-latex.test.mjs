@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { cleanExpectationHorizonLatexTask } from '../src/modules/grades/expectation-horizon-latex.js';
+import {
+  cleanExpectationHorizonLatexTask,
+  splitExpectationHorizonLatexSubTasks,
+  stripExpectationHorizonLatexComments,
+} from '../src/modules/grades/expectation-horizon-latex.js';
 
 function plainText(result) {
   return result.runs.map((run) => run.text).join('');
@@ -10,6 +14,27 @@ function plainText(result) {
 function runsContaining(result, pattern) {
   return result.runs.filter((run) => pattern.test(run.text));
 }
+
+test('only task-level commands split LaTeX into scoring subtasks', () => {
+  const source = stripExpectationHorizonLatexComments([
+    'Einleitung: 20\\% von $x$. % \\task Kommentar',
+    '\\begin{tasks}(2)',
+    '\\task[Eigenes Label] Erster Teil. \\lsg{\\begin{tasks}\\task Lösungsliste\\end{tasks}}',
+    '\\task \\(f(x)\\). \\begin{lsg}\\task Weitere Lösung\\end{lsg}',
+    '\\end{tasks} Schluss.',
+    '\\task Dritter Teil.',
+  ].join('\n'));
+  const parts = splitExpectationHorizonLatexSubTasks(source);
+  assert.equal(parts.length, 3);
+  assert.match(parts[0], /20\\%/);
+  assert.match(parts[0], /\\task Lösungsliste/);
+  assert.doesNotMatch(parts[0], /Kommentar|Eigenes Label|\\begin\{tasks\}\(2\)/);
+  assert.match(parts[1], /\\\(f\(x\)\\\)/);
+  assert.match(parts[1], /\\task Weitere Lösung.*Schluss\./s);
+  assert.equal(parts[2].trim(), 'Dritter Teil.');
+  assert.deepEqual(splitExpectationHorizonLatexSubTasks('Nur \\lsg{\\task Lösung}.'), []);
+  assert.deepEqual(splitExpectationHorizonLatexSubTasks('Ausdruck $\\task$ und \\\\task.'), []);
+});
 
 test('lsg command is removed together with nested arguments when solutions are off', () => {
   const result = cleanExpectationHorizonLatexTask(
@@ -139,7 +164,7 @@ test('the dialog offers a default-on solutions toggle that reaches the LaTeX par
   assert.match(html, /id="expectation-horizon-latex-solutions-toggle"[^>]*\s+type="button" role="switch" aria-checked="true"/);
   const source = await readFile(new URL('../src/modules/grades/app.js', import.meta.url), 'utf8');
   assert.match(source, /extractExpectationHorizonLatexTaskEntries\(latexText, \{ includeSolutions \}\)/);
-  assert.match(source, /cleanExpectationHorizonLatexTask\(buffer\.join\("\\n"\), \{ includeSolutions \}\)/);
+  assert.match(source, /cleanExpectationHorizonLatexTask\(part, \{ includeSolutions \}\)/);
   assert.match(source, /openExpectationHorizonDialog\(\) \{[\s\S]*?this\.expectationHorizonIncludeLatexSolutions = true;/);
 });
 

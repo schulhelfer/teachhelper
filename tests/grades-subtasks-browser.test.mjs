@@ -559,17 +559,13 @@ test('DOCX, competence and table exports use subtask labels and count points onc
     const competence = app.buildCompetenceExpectationsReplacements(context, values.competenceExpectations)['<<Kompetenzen>>'];
     const print = app.buildGradesEntryTestPrintTable(context);
     const archive = app.buildArchiveGradeBeMaskSection(context.course, context.students, { ...values, id: 1 });
-    const originalTasks = JSON.stringify(values.testTasks);
-    app.getActiveGradeTestContext = () => ({ draft: values });
-    app.updateGradeTestContextTasks = (tasks) => { values.testTasks = tasks; return true; };
-    app.renderGradesView = () => {};
-    app.applyExpectationHorizonLatexTasksToGradeTest([{ maxBe: 99 }, { maxBe: 99 }]);
+    const importPlan = app.planExpectationHorizonLatexGradeTasks([{ maxBe: 99 }, { maxBe: 99 }], values, true);
     return {
       rows: await readRows(generated), templateRows: await readRows(enriched),
       replacements: record.replacements, competence,
       printHeaders: [...print.tHead.rows[0].cells].map((cell) => cell.textContent),
       printScores: [...print.tBodies[0].rows[0].cells].slice(2).map((cell) => cell.textContent),
-      archiveColumns: archive.columns, latexUnchanged: originalTasks === JSON.stringify(values.testTasks),
+      archiveColumns: archive.columns, latexUnchanged: !importPlan.changed,
     };
   });
   assert.deepEqual(result.rows.slice(1, -1).map((row) => row[0]), ['(1a)', '(1b)', '(2)']);

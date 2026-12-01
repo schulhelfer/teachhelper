@@ -27,7 +27,9 @@ import {
 } from "./percentile-rank.js";
 import {
   cleanExpectationHorizonLatexTask,
-  findExpectationHorizonLatexMatchingDelimiter
+  findExpectationHorizonLatexMatchingDelimiter,
+  splitExpectationHorizonLatexSubTasks,
+  stripExpectationHorizonLatexComments
 } from "./expectation-horizon-latex.js";
 import {
   calculateGradeDeficitShare,
@@ -1502,6 +1504,14 @@ function getNextGradeTestTaskId(tasks = []) {
       return Math.max(max, numeric);
     }, 0);
   return String(numericMax + 1 || 1);
+}
+
+function getNextGradeTestSubTaskId(parentId, usedIds) {
+  let number = 1;
+  while (usedIds.has(`${parentId}-part-${number}`)) number += 1;
+  const id = `${parentId}-part-${number}`;
+  usedIds.add(id);
+  return id;
 }
 
 function calculateGradeTestRatio(tasks = [], scores = {}) {
@@ -20251,6 +20261,14 @@ class GradesApp {
     }
     const includeSolutions = this.expectationHorizonIncludeLatexSolutions;
     try {
+      const { draft, assessment } = this.getActiveGradeTestContext();
+      if (!draft) throw new Error("Bitte zuerst eine BE-Leistung öffnen.");
+      const getImportState = (value) => value && JSON.stringify([
+        value.courseId, value.assessmentId, value.baseCourseRevision, value.baseFingerprint,
+        value.testTasks, value.entries, value.competenceExpectations
+      ]);
+      const initialState = getImportState(draft);
+      const currentTemplate = this.expectationHorizonTemplateFile;
       this.setExpectationHorizonStatus("Lese LaTeX-Datei...");
       const latexText = await readValidatedLatexFileText(file);
       const taskEntries = this.extractExpectationHorizonLatexTaskEntries(latexText, { includeSolutions });
@@ -20258,34 +20276,33 @@ class GradesApp {
         this.setExpectationHorizonStatus("In der LaTeX-Datei wurden keine nicht auskommentierten Aufgabe-Umgebungen gefunden.", "error");
         return false;
       }
+      const subTaskCount = taskEntries.reduce((count, entry) => count + (entry.subTasks?.length || 0), 0);
+      const subTaskSummary = subTaskCount ? ` mit ${subTaskCount} Teilaufgabe${subTaskCount === 1 ? "" : "n"}` : "";
+      const pointsNote = subTaskCount ? " Neue Teilaufgaben erhalten zunächst leere BE1-Felder." : "";
       const shouldUpdateTable = await this.showConfirmMessage(
-        `Die LaTeX-Datei enthält ${taskEntries.length} Aufgabe${taskEntries.length === 1 ? "" : "n"}. Soll die BE-Tabelle entsprechend (mit BE1-Werten) ergänzt werden?`,
+        `Die LaTeX-Datei enthält ${taskEntries.length} Aufgabe${taskEntries.length === 1 ? "" : "n"}${subTaskSummary}. Soll die BE-Tabelle entsprechend ergänzt werden?${pointsNote}`,
         {
           title: "BE-Tabelle in der App anpassen?",
           okText: "Auch BE-Tabelle ergänzen",
           cancelText: "Nur Erwartungshorizont ausfüllen"
         }
       );
-      const initialContext = this.getActiveGradeTestContext();
-      const initialTasks = normalizeGradeTestTasks(initialContext.draft?.testTasks || initialContext.assessment?.testTasks, { ensureDefault: false });
-      if (!shouldUpdateTable && initialTasks.some((task) => task.subTasks?.length) && taskEntries.length > initialTasks.length) {
-        this.setExpectationHorizonStatus("Die LaTeX-Datei enthält zusätzliche Aufgaben. Bitte beim Import auch die BE-Tabelle ergänzen, damit kein Aufgabeninhalt entfällt. Die aktuelle Vorlage bleibt unverändert.", "error");
-        return false;
-      }
-      const tableUpdateResult = shouldUpdateTable
-        ? this.applyExpectationHorizonLatexTasksToGradeTest(taskEntries)
-        : null;
-      if (shouldUpdateTable && !tableUpdateResult?.applied) throw new Error("Die BE-Tabelle konnte nicht ergänzt werden. Die aktuelle Vorlage bleibt unverändert.");
+      const importPlan = this.planExpectationHorizonLatexGradeTasks(taskEntries, draft, shouldUpdateTable);
+      const { gradeTasks, taskIdRemap } = importPlan;
       this.setExpectationHorizonStatus("Ergänze EWH-Vorlage...");
       await this.yieldToBrowser();
-      const { assessment, draft } = this.getActiveGradeTestContext();
-      const gradeTasks = normalizeGradeTestTasks(draft?.testTasks || assessment?.testTasks, { ensureDefault: false });
-      const competenceExpectations = normalizeGradeCompetenceExpectations(draft?.competenceExpectations || assessment?.competenceExpectations);
+      const competenceExpectations = normalizeGradeCompetenceExpectations(draft.competenceExpectations || assessment?.competenceExpectations);
       const hasSubTasks = gradeTasks.some((task) => task.subTasks?.length);
-      const rowTasks = hasSubTasks ? getGradeTestScoringTasks(gradeTasks) : gradeTasks;
-      const contentByTaskId = new Map(gradeTasks.map((task, index) => [
-        task.subTasks?.[0]?.id || task.id, taskEntries[index]?.content || ""
-      ]));
+      const rowTasks = getGradeTestScoringTasks(gradeTasks);
+      const contentByTaskId = new Map();
+      gradeTasks.forEach((task, index) => {
+        const entry = taskEntries[index];
+        if (entry?.subTasks?.length) {
+          entry.subTasks.forEach((content, partIndex) => contentByTaskId.set(task.subTasks[partIndex].id, content));
+        } else if (entry) {
+          contentByTaskId.set(task.subTasks?.[0]?.id || task.id, entry.content);
+        }
+      });
       const tasks = hasSubTasks
         ? rowTasks.map((task) => this.buildExpectationHorizonTaskPerformanceValue(
           contentByTaskId.get(task.id) || "",
@@ -20295,10 +20312,15 @@ class GradesApp {
           entry.content,
           this.getGradeTestTaskAssignedCompetenceTexts(gradeTasks[index], competenceExpectations)
         ));
+      const sourceTemplate = draft.expectationHorizonTemplateFile || currentTemplate;
+      const sourceRowIds = sourceTemplate?.taskRowIds || (
+        sourceTemplate || taskIdRemap.size ? getGradeTestScoringTasks(draft.testTasks).map((task) => task.id) : null
+      );
+      const mappedTemplate = sourceRowIds && { taskRowIds: sourceRowIds.map((id) => taskIdRemap.get(id) || id) };
       const templateBytes = await this.getCurrentExpectationHorizonTemplateBytes();
       const preparedTemplate = await prepareDocxTemplateInWorker(templateBytes);
       const bytes = await createDocxFromPreparedTemplate(preparedTemplate, {}, {
-        tableColumnReplacements: this.buildExpectationHorizonTaskTemplateColumnReplacements(gradeTasks, draft?.expectationHorizonTemplateFile || this.expectationHorizonTemplateFile).concat([
+        tableColumnReplacements: this.buildExpectationHorizonTaskTemplateColumnReplacements(gradeTasks, mappedTemplate).concat([
           {
             header: "Erwartete Prüfungsleistungen",
             values: tasks,
@@ -20311,15 +20333,21 @@ class GradesApp {
           }
         ])
       });
-      this.expectationHorizonTemplateFile = {
+      if (getImportState(this.getActiveGradeTestContext().draft) !== initialState || this.expectationHorizonTemplateFile !== currentTemplate) {
+        throw new Error("Die BE-Leistung wurde während des Imports geändert. Bitte die LaTeX-Datei erneut importieren.");
+      }
+      const template = {
         name: this.makeLatexAugmentedExpectationHorizonTemplateName(file),
         bytes,
-        taskRowIds: getGradeTestScoringTasks(gradeTasks).map((task) => task.id)
+        taskRowIds: rowTasks.map((task) => task.id)
       };
-      const temporaryTemplateSaved = this.storeTemporaryExpectationHorizonTemplateFile(this.expectationHorizonTemplateFile);
-      this.setExpectationHorizonFileName(`Temporäre Vorlage: ${this.expectationHorizonTemplateFile.name}`);
+      if (!this.storeTemporaryExpectationHorizonTemplateFile(template, importPlan.changed ? { testTasks: gradeTasks } : {})) {
+        throw new Error("Die ergänzte EWH-Vorlage konnte nicht übernommen werden.");
+      }
+      if (importPlan.changed) this.renderGradesView();
+      this.setExpectationHorizonFileName(`Temporäre Vorlage: ${template.name}`);
       this.setExpectationHorizonStatus(
-        this.formatExpectationHorizonLatexImportStatus(taskEntries.length, tableUpdateResult, temporaryTemplateSaved),
+        this.formatExpectationHorizonLatexImportStatus(taskEntries.length, subTaskSummary, shouldUpdateTable ? importPlan : null),
         "success"
       );
       this.syncExpectationHorizonGenerateState();
@@ -20338,15 +20366,12 @@ class GradesApp {
     const includeSolutions = options.includeSolutions === true;
     const beginMarker = "\\begin{Aufgabe}";
     const endMarker = "\\end{Aufgabe}";
-    const lines = String(text || "").replace(/\r\n?/g, "\n").split("\n");
+    const lines = stripExpectationHorizonLatexComments(String(text || "").replace(/\r\n?/g, "\n")).split("\n");
     const tasks = [];
     let collecting = false;
     let buffer = [];
     let currentMeta = null;
     lines.forEach((rawLine) => {
-      if (String(rawLine || "").trimStart().startsWith("%")) {
-        return;
-      }
       let rest = String(rawLine || "");
       while (rest.length) {
         if (!collecting) {
@@ -20364,11 +20389,14 @@ class GradesApp {
         const endIndex = rest.indexOf(endMarker);
         if (endIndex >= 0) {
           buffer.push(rest.slice(0, endIndex));
-          const cleaned = cleanExpectationHorizonLatexTask(buffer.join("\n"), { includeSolutions });
-          if (this.getExpectationHorizonLatexTaskPlainText(cleaned)) {
+          const source = buffer.join("\n");
+          const subTasks = splitExpectationHorizonLatexSubTasks(source);
+          const content = subTasks.length ? "" : cleanExpectationHorizonLatexTask(source, { includeSolutions });
+          if (subTasks.length || this.getExpectationHorizonLatexTaskPlainText(content)) {
             tasks.push({
-              content: cleaned,
-              maxBe: currentMeta?.maxBe ?? null
+              content,
+              maxBe: subTasks.length ? null : currentMeta?.maxBe ?? null,
+              ...(subTasks.length ? { subTasks: subTasks.map((part) => cleanExpectationHorizonLatexTask(part, { includeSolutions })) } : {})
             });
           }
           collecting = false;
@@ -20425,63 +20453,70 @@ class GradesApp {
     return { maxBe: null };
   }
 
-  applyExpectationHorizonLatexTasksToGradeTest(taskEntries = []) {
-    const { assessment, draft } = this.getActiveGradeTestContext();
-    const sourceTasks = draft?.testTasks || assessment?.testTasks;
-    if (!draft && !assessment) {
-      return { applied: false, skipped: true, addedColumns: 0, filledMaxBe: 0 };
+  planExpectationHorizonLatexGradeTasks(taskEntries, draft, shouldUpdateTable) {
+    const tasks = normalizeGradeTestTasks(draft.testTasks, { ensureDefault: false });
+    const taskIdRemap = new Map();
+    if (!shouldUpdateTable) {
+      const missingParts = taskEntries.findIndex((entry, index) => (
+        (entry.subTasks?.length || 0) > (tasks[index]?.subTasks?.length || 0)
+      ));
+      if (missingParts >= 0) {
+        throw new Error(`Für Aufgabe ${missingParts + 1} fehlen Teilaufgaben in der BE-Tabelle. Bitte beim Import „Auch BE-Tabelle ergänzen“ wählen.`);
+      }
+      if (taskEntries.length > tasks.length && tasks.some((task) => task.subTasks?.length)) {
+        throw new Error("Die LaTeX-Datei enthält zusätzliche Aufgaben. Bitte beim Import auch die BE-Tabelle ergänzen, damit kein Aufgabeninhalt entfällt.");
+      }
+      return { gradeTasks: tasks, taskIdRemap, changed: false };
     }
-    const entries = Array.isArray(taskEntries) ? taskEntries : [];
-    const tasks = normalizeGradeTestTasks(sourceTasks, { ensureDefault: false });
+
+    const scoredIds = new Set(Object.values(draft.entries || {})
+      .flatMap((entry) => Object.keys(normalizeGradeTestScores(entry?.testScores))));
+    const usedIds = new Set(tasks.flatMap((task) => [task.id, ...(task.subTasks || []).map((part) => part.id)]));
     let addedColumns = 0;
     let filledMaxBe = 0;
-    entries.forEach((entry, index) => {
-      const latexMaxBe = Number(entry?.maxBe || 0) > 0 ? Number(entry.maxBe) : null;
-      if (index < tasks.length) {
-        if (latexMaxBe !== null && !tasks[index].subTasks?.length && !gradeTestTaskHasMaxBe(tasks[index])) {
-          tasks[index] = {
-            ...tasks[index],
-            maxBe: latexMaxBe
-          };
+    taskEntries.forEach((entry, index) => {
+      const existingTask = tasks[index];
+      if (!existingTask) {
+        const id = getNextGradeTestTaskId(tasks);
+        tasks.push({ id, title: `Aufgabe ${index + 1}`, maxBe: null, sortOrder: index + 1 });
+        usedIds.add(id);
+        addedColumns += 1;
+      }
+      const task = tasks[index];
+      const partCount = entry.subTasks?.length || 0;
+      if (!partCount) {
+        if (entry.maxBe > 0 && !task.subTasks?.length && !gradeTestTaskHasMaxBe(task)) {
+          task.maxBe = entry.maxBe;
           filledMaxBe += 1;
         }
         return;
       }
-      const id = getNextGradeTestTaskId(tasks);
-      tasks.push({
-        id,
-        title: `Aufgabe ${tasks.length + 1}`,
-        maxBe: latexMaxBe,
-        afb: "",
-        deficitDiagnosisFollowUp: false,
-        sortOrder: tasks.length + 1
-      });
-      addedColumns += 1;
-      if (latexMaxBe !== null) {
-        filledMaxBe += 1;
+      if (!task.subTasks?.length && scoredIds.has(task.id)) {
+        throw new Error(`Aufgabe ${index + 1} hat bereits BE2 als Gesamtwert. Bitte zuerst die Teilaufgaben in der App anlegen und die Punkte zuordnen.`);
+      }
+      task.subTasks ||= [];
+      while (task.subTasks.length < partCount) {
+        const firstPart = task.subTasks.length === 0;
+        const id = getNextGradeTestSubTaskId(task.id, usedIds);
+        task.subTasks.push({ id, maxBe: null, afb: firstPart ? task.afb : "", sortOrder: task.subTasks.length + 1 });
+        if (existingTask && firstPart) taskIdRemap.set(task.id, id);
+        addedColumns += 1;
       }
     });
-    const changed = addedColumns > 0 || filledMaxBe > 0;
-    if (!changed) {
-      return { applied: true, changed: false, addedColumns, filledMaxBe };
-    }
-    if (!this.updateGradeTestContextTasks(tasks)) {
-      return { applied: false, skipped: true, addedColumns: 0, filledMaxBe: 0 };
-    }
-    this.renderGradesView();
-    return { applied: true, changed: true, addedColumns, filledMaxBe };
+    return {
+      gradeTasks: normalizeGradeTestTasks(tasks, { ensureDefault: false }),
+      taskIdRemap,
+      changed: addedColumns > 0 || filledMaxBe > 0,
+      addedColumns,
+      filledMaxBe
+    };
   }
 
-  formatExpectationHorizonLatexImportStatus(taskCount, tableUpdateResult = null, temporaryTemplateSaved = true) {
-    const base = `${taskCount} Aufgabeninhalt${taskCount === 1 ? "" : "e"} aus LaTeX ergänzt.`;
-    const storageText = temporaryTemplateSaved
-      ? " Temporäre Vorlage für diese BE-Leistung gespeichert."
-      : " Temporäre Vorlage konnte nicht für diese BE-Leistung gespeichert werden.";
+  formatExpectationHorizonLatexImportStatus(taskCount, subTaskSummary, tableUpdateResult = null) {
+    const base = `${taskCount} Aufgabe${taskCount === 1 ? "" : "n"}${subTaskSummary} aus LaTeX übernommen.`;
+    const storageText = " Temporäre Vorlage für diese BE-Leistung gespeichert.";
     if (!tableUpdateResult) {
       return `${base}${storageText}`;
-    }
-    if (tableUpdateResult.skipped) {
-      return `${base} BE-Tabelle konnte nicht angepasst werden.${storageText}`;
     }
     if (!tableUpdateResult.changed) {
       return `${base} BE-Tabelle geprüft: keine Ergänzung nötig.${storageText}`;
@@ -20656,36 +20691,26 @@ class GradesApp {
     return this.expectationHorizonTemplateFile;
   }
 
-  storeTemporaryExpectationHorizonTemplateFile(template = null) {
-    const context = this.getActiveGradeTestContext();
+  storeTemporaryExpectationHorizonTemplateFile(template = null, options = {}) {
+    const { draft, assessment } = this.getActiveGradeTestContext();
+    if (!draft) return false;
+    const testTasks = options.testTasks ?? draft.testTasks ?? assessment?.testTasks;
     const storedTemplate = normalizeGradeAssessmentExpectationHorizonTemplateFile({
       ...template,
-      taskRowIds: template?.taskRowIds || getGradeTestScoringTasks(context.draft?.testTasks || context.assessment?.testTasks).map((task) => task.id)
+      taskRowIds: template?.taskRowIds || getGradeTestScoringTasks(testTasks).map((task) => task.id)
     });
     const runtimeTemplate = this.normalizeExpectationHorizonTemplateFile(storedTemplate);
     if (!storedTemplate || !runtimeTemplate) {
       return false;
     }
-    const { assessment, draft } = this.getActiveGradeTestContext();
-    if (assessment && draft) {
-      this.gradesEntryDraft = {
-        ...draft,
-        expectationHorizonTemplateFile: storedTemplate
-      };
-      this.expectationHorizonTemplateFile = runtimeTemplate;
-      this.markGradesEntryDraftDirty();
-      return true;
-    }
-    if (draft) {
-      this.gradesEntryDraft = {
-        ...draft,
-        expectationHorizonTemplateFile: storedTemplate
-      };
-      this.expectationHorizonTemplateFile = runtimeTemplate;
-      this.markGradesEntryDraftDirty();
-      return true;
-    }
-    return false;
+    this.gradesEntryDraft = {
+      ...draft,
+      ...(options.testTasks ? { testTasks } : {}),
+      expectationHorizonTemplateFile: storedTemplate
+    };
+    this.expectationHorizonTemplateFile = runtimeTemplate;
+    this.markGradesEntryDraftDirty();
+    return true;
   }
 
   async setStoredExpectationHorizonTemplateFile(file) {
@@ -21509,10 +21534,9 @@ class GradesApp {
 
   buildExpectationHorizonPrintFolderName(context) {
     const courseName = this.sanitizeExpectationHorizonFileName(context?.course?.name, "Kurs");
-    const yearLevel = normalizeGradeAssessmentYearLevel(context?.values?.yearLevel) ?? "unbekannt";
     const halfYear = normalizeGradeHalfYear(context?.values?.halfYear) === "h2" ? "2" : "1";
-    const assessmentNumber = normalizeGradeAssessmentNumber(context?.values?.assessmentNumber) ?? "unbekannt";
-    const suffix = `-${yearLevel}-${halfYear}-${assessmentNumber}`;
+    const assessmentNumber = formatGradeAssessmentNumber(context?.values?.assessmentNumber);
+    const suffix = assessmentNumber ? `-${halfYear}-${assessmentNumber}` : `-${halfYear}`;
     const characters = Array.from(courseName);
     const encoder = new TextEncoder();
     while (encoder.encode(`KA-${characters.join("")}${suffix}`).length > 240) characters.pop();
@@ -24616,18 +24640,11 @@ class GradesApp {
     const task = tasks.find((item) => item.id === String(taskId));
     if (!task) return false;
     const usedIds = new Set(tasks.flatMap((item) => [item.id, ...(item.subTasks || []).map((child) => child.id)]));
-    const nextId = () => {
-      let number = 1;
-      while (usedIds.has(`${task.id}-part-${number}`)) number += 1;
-      const id = `${task.id}-part-${number}`;
-      usedIds.add(id);
-      return id;
-    };
     let addedId;
     const wasSimpleTask = !task.subTasks?.length;
     let entries = draft.entries || {};
     if (!task.subTasks?.length) {
-      addedId = nextId();
+      addedId = getNextGradeTestSubTaskId(task.id, usedIds);
       const { isBonus, ...firstSubTask } = task;
       task.subTasks = [{ ...firstSubTask, id: addedId, sortOrder: 1 }];
       Object.assign(task, { deficitDiagnosisFollowUp: false, competenceExpectationIds: [], customCompetenceText: "" });
@@ -24641,7 +24658,7 @@ class GradesApp {
         return [studentId, { ...entry, testScores: scores }];
       }));
     } else {
-      addedId = nextId();
+      addedId = getNextGradeTestSubTaskId(task.id, usedIds);
       task.subTasks.push({ id: addedId, maxBe: null, sortOrder: task.subTasks.length + 1 });
     }
     this.gradesEntryDraft = { ...draft, entries };

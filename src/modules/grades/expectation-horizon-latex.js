@@ -170,6 +170,60 @@ function skipExpectationHorizonLatexOptionalArguments(source, start, delimiters 
   return next;
 }
 
+export function stripExpectationHorizonLatexComments(text) {
+  return String(text || "").replace(/\\[^\n]|%[^\n]*/g, (token) => token.startsWith("%") ? "" : token);
+}
+
+export function splitExpectationHorizonLatexSubTasks(source) {
+  const tokens = /\\(?:(begin|end)\s*\{([^{}\s]+)\}|([a-zA-Z]+)\*?|[^\n])|\$\$?|[{}]/g;
+  const parts = [[]];
+  const environments = [];
+  let cursor = 0;
+  let braceDepth = 0;
+  let mathEnd = "";
+  let foundTask = false;
+  for (const match of source.matchAll(tokens)) {
+    if (match.index < cursor) continue;
+    const [token, boundary, environment, command] = match;
+    if (mathEnd) {
+      if (token === mathEnd) mathEnd = "";
+      continue;
+    }
+    if (token.startsWith("$") || token === "\\(" || token === "\\[") {
+      mathEnd = token === "\\(" ? "\\)" : token === "\\[" ? "\\]" : token;
+      continue;
+    }
+    if (token === "{" || token === "}") {
+      braceDepth += token === "{" ? 1 : -1;
+      continue;
+    }
+    if (braceDepth) continue;
+
+    const atTop = environments.length === 0;
+    const insideTopTaskList = environments.length === 1 && environments[0] === "tasks";
+    const startsList = boundary === "begin" && environment === "tasks" && atTop;
+    const endsList = boundary === "end" && environment === "tasks" && insideTopTaskList;
+    if (boundary === "begin") environments.push(environment);
+    if (boundary === "end" && environments.at(-1) === environment) environments.pop();
+
+    const startsTask = command === "task" && (atTop || insideTopTaskList);
+    if (!startsList && !endsList && !startsTask) continue;
+    parts.at(-1).push(source.slice(cursor, match.index));
+    cursor = match.index + token.length;
+    if (startsList) {
+      cursor = skipExpectationHorizonLatexOptionalArguments(source, cursor, EXPECTATION_HORIZON_LATEX_TASK_ARGUMENT_DELIMITERS);
+    }
+    if (startsTask) {
+      if (foundTask) parts.push([]);
+      foundTask = true;
+      cursor = skipExpectationHorizonLatexOptionalArguments(source, cursor);
+    }
+  }
+  if (!foundTask) return [];
+  parts.at(-1).push(source.slice(cursor));
+  return parts.map((part) => part.join("\n"));
+}
+
 function processExpectationHorizonLatexSolutionCommands(text, includeSolutions) {
   const source = String(text || "");
   const commandPattern = includeSolutions ? /\\(?:lsg|liniert)(?![a-zA-Z])/g : /\\liniert(?![a-zA-Z])/g;

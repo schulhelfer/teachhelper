@@ -42,7 +42,7 @@ test('EWH-Druckbutton wird erst nach vollständigem Export aktiviert und kopiert
       }, platform);
       assert.ok(result.initiallyDisabled && result.generatingDisabled && result.open && result.disabledOnReopen);
       assert.equal(result.downloads, 1);
-      assert.equal(result.folderName, 'KA-Mathematik 11-11-1-2');
+      assert.equal(result.folderName, 'KA-Mathematik 11-1-2');
       assert.equal(result.enabled, platform !== 'Linux');
       assert.equal(result.ariaLabel, 'Druckbefehl kopieren');
       assert.equal(result.tooltip, 'Druckbefehl kopieren');
@@ -134,7 +134,7 @@ test('EWH-Dateinamen behandeln Windows-Gerätenamen, Unicode und Kollisionen mit
   assert.deepEqual(result, ['_CON.docx', '_com¹.docx', 'Anna.docx', 'Anna (2).docx', 'Anna (2) (2).docx', 'Änne.docx', 'Änne (2).docx', 'x__y.docx']);
 });
 
-test('EWH-Ordner übernimmt Kurs und aktuelle BE-Werte mit Platzhaltern und sicheren Dateinamen', { timeout: 60000 }, async (t) => {
+test('EWH-Ordner übernimmt Kurs, Halbjahr und optionale Leistungsnummer mit sicheren Dateinamen', { timeout: 60000 }, async (t) => {
   const evaluate = await openDomBrowser(t);
   const result = await evaluate(async () => {
     const { GradesApp } = await import('/src/modules/grades/app.js?dom-test');
@@ -144,7 +144,7 @@ test('EWH-Ordner übernimmt Kurs und aktuelle BE-Werte mit Platzhaltern und sich
       { course: { name: 'Deutsch' }, values: { yearLevel: 12, halfYear: 'h2', assessmentNumber: 3 } },
       { course: { name: '' }, values: { yearLevel: null, halfYear: 'h1', assessmentNumber: null } },
       { course: { name: 'Ma/the: <11>' }, values: { yearLevel: 11, halfYear: 'h2', assessmentNumber: 0 } },
-      { course: { name: "A\u0308nne & O'Neil %TEMP% ! $(echo test) 😀" }, values: { yearLevel: 13, halfYear: 'h2', assessmentNumber: '04' } },
+      { course: { name: "Ku\u0308nste & 'Design' %TEMP% ! $(echo test) 😀" }, values: { yearLevel: 13, halfYear: 'h2', assessmentNumber: '04' } },
     ];
     const longName = app.buildExpectationHorizonPrintFolderName({ course: { name: '物'.repeat(120) }, values: { yearLevel: 11, halfYear: 'h2', assessmentNumber: 2 } });
     return {
@@ -153,11 +153,11 @@ test('EWH-Ordner übernimmt Kurs und aktuelle BE-Werte mit Platzhaltern und sich
     };
   });
   assert.deepEqual(result.names, [
-    'KA-Mathematik-11-1-2', 'KA-Deutsch-12-2-3', 'KA-Kurs-unbekannt-1-unbekannt',
-    'KA-Ma_the_ _11_-11-2-0', "KA-Änne & O'Neil %TEMP% ! $(echo test) 😀-13-2-4",
+    'KA-Mathematik-1-2', 'KA-Deutsch-2-3', 'KA-Kurs-1',
+    'KA-Ma_the_ _11_-2-0', "KA-Künste & 'Design' %TEMP% ! $(echo test) 😀-2-4",
   ]);
   assert.ok(result.longBytes <= 240);
-  assert.match(result.longName, /^KA-物+-11-2-2$/);
+  assert.match(result.longName, /^KA-物+-2-2$/);
 });
 
 test('Erneuter EWH-Export verwendet geänderte BE-Werte für den Ordner und behält den bisherigen ZIP-Namen', { timeout: 60000 }, async (t) => {
@@ -170,12 +170,12 @@ test('Erneuter EWH-Export verwendet geänderte BE-Werte für den Ordner und beh�
     const originalZipName = app.buildExpectationHorizonZipFileName(context).replace(/\.zip$/, '');
     await app.generateExpectationHorizons();
     const first = app.expectationHorizonPrintExport;
-    Object.assign(context.values, { yearLevel: 12, halfYear: 'h2', assessmentNumber: 4 });
+    Object.assign(context.values, { yearLevel: 12, halfYear: 'h2', assessmentNumber: '' });
     await app.generateExpectationHorizons();
     return { first: first.folderName, next: app.expectationHorizonPrintExport.folderName, differentCommands: first.command !== app.expectationHorizonPrintExport.command, zipNames: downloads.map((file) => file.name), originalZipName };
   });
-  assert.equal(result.first, 'KA-Mathematik 11-11-1-2');
-  assert.equal(result.next, 'KA-Mathematik 11-12-2-4');
+  assert.equal(result.first, 'KA-Mathematik 11-1-2');
+  assert.equal(result.next, 'KA-Mathematik 11-2');
   assert.ok(result.differentCommands);
   for (const name of result.zipNames) {
     assert.ok(name.startsWith(`${result.originalZipName}-TH-EWH-`));

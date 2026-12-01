@@ -15,7 +15,7 @@ Zusätzlich wurden unter Windows der echte JScript-Interpreter, die CMD-Erzeugun
 
 ## Ordnername und wiederholte Exporte
 
-- Der Ordner liegt direkt im Download-Ordner und heißt `KA-Kursname-Jahrgangsstufe-Halbjahr-Nummer`, beispielsweise `KA-Mathematik-11-1-2`. Die Angaben müssen aus dem ausgewählten Kurs und den aktuellen BE-Werten übernommen werden, einschließlich noch nicht gespeicherter Änderungen.
+- Der Ordner liegt direkt im Download-Ordner und heißt `KA-Kursname-Halbjahr-Nummer`, beispielsweise `KA-Mathematik-1-2`. Fehlt die Leistungsnummer, endet der Name mit dem Halbjahr, etwa `KA-Mathematik-1`. Die Angaben müssen aus dem ausgewählten Kurs und den aktuellen BE-Werten übernommen werden, einschließlich noch nicht gespeicherter Änderungen.
 - Beide Halbjahre prüfen: `h1` wird `1`, `h2` wird `2`. Fehlende Jahrgangsstufe oder Nummer müssen als `unbekannt` erscheinen; der Export bleibt möglich. Fehlende Kursnamen erhalten den Ersatzwert `Kurs`.
 - Bereits einen Ordner mit dem erwarteten Namen sowie eine Datei mit dem Namen und dem Zusatz ` (2)` anlegen. Ein neuer Drucklauf muss den Ordner mit ` (3)` verwenden, vorhandene Inhalte unverändert lassen und den tatsächlichen Pfad in der Erfolgsmeldung nennen.
 - Kursnamen mit Umlauten, Leerzeichen, Apostrophen, `%`, `!`, `&` und Emoji verwenden. Zeichen wie `/`, `\\`, `:`, `?` und `*` müssen in Ordnernamen ersetzt werden. Sehr lange Kursnamen werden soweit gekürzt, dass der Ordnername plattformübergreifend einschließlich Nummernzusatz verwendbar bleibt; Jahrgangsstufe, Halbjahr und Nummer bleiben erhalten.
