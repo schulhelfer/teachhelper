@@ -6,6 +6,7 @@ async function importLatexIntoTemplate({ latex, includeSolutions }) {
   const { GradesApp } = await import('/src/modules/grades/app.js?dom-test');
   const { prepareDocxTemplate } = await import('/src/shared/docx-template.js');
   const namespace = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+  const mathNamespace = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
   const children = (element, name) => [...element.children].filter((child) => child.localName === name);
   const templateBytes = new Uint8Array(await (
     await fetch('/src/modules/grades/expectation-horizon-template.docx')
@@ -13,10 +14,13 @@ async function importLatexIntoTemplate({ latex, includeSolutions }) {
   const values = {
     testTasks: [{ id: 't1', subTasks: [{ id: 'a', maxBe: 2 }, { id: 'b', maxBe: 2 }] }],
   };
+  const previousDraft = JSON.stringify(values);
+  const previousTemplate = { name: 'EWH.docx', bytes: templateBytes };
   const statuses = [];
   const app = Object.create(GradesApp.prototype);
   Object.assign(app, {
     expectationHorizonIncludeLatexSolutions: includeSolutions,
+    expectationHorizonTemplateFile: previousTemplate,
     getActiveGradeTestContext: () => ({ draft: values }),
     getCurrentExpectationHorizonTemplateBytes: async () => templateBytes,
     getCurrentExpectationHorizonTemplateName: () => 'EWH.docx',
@@ -33,7 +37,12 @@ async function importLatexIntoTemplate({ latex, includeSolutions }) {
   const imported = await app.addExpectationHorizonLatexFileToTemplate(new File([latex], 'Aufgaben.tex', {
     type: 'text/plain',
   }));
-  if (!imported) throw new Error(JSON.stringify(statuses));
+  const result = {
+    imported,
+    status: statuses.at(-1),
+    unchanged: app.expectationHorizonTemplateFile === previousTemplate && JSON.stringify(values) === previousDraft,
+  };
+  if (!imported) return result;
   const prepared = await prepareDocxTemplate(app.expectationHorizonTemplateFile.bytes);
   const parseEntry = (name) => {
     const entry = prepared.entries.find((item) => item.name === name);
@@ -54,13 +63,22 @@ async function importLatexIntoTemplate({ latex, includeSolutions }) {
     return wordAttribute(children(level, 'lvlText')[0]);
   };
   const taskRows = children(doc.getElementsByTagNameNS(namespace, 'tbl')[0], 'tr').slice(1, -1);
-  return taskRows.flatMap((row) => children(children(row, 'tc')[1], 'p'))
-    .map((paragraph) => ({
-      text: [...paragraph.getElementsByTagNameNS(namespace, 't')].map((text) => text.textContent).join(''),
-      italic: paragraph.getElementsByTagNameNS(namespace, 'i').length > 0,
-      bullet: bulletMarker(paragraph),
-    }))
-    .filter((paragraph) => paragraph.text);
+  const cellText = (element, textNamespace = namespace) => (
+    [...element.getElementsByTagNameNS(textNamespace, 't')].map((text) => text.textContent).join('')
+  );
+  const rows = taskRows.map((row) => {
+    const [label, contentCell] = children(row, 'tc');
+    return {
+      label: cellText(label),
+      paragraphs: children(contentCell, 'p').map((paragraph) => ({
+        text: cellText(paragraph).trim(),
+        italic: paragraph.getElementsByTagNameNS(namespace, 'i').length > 0,
+        bullet: bulletMarker(paragraph),
+      })).filter((paragraph) => paragraph.text),
+      formulas: [...contentCell.getElementsByTagNameNS(mathNamespace, 'oMath')].map((formula) => cellText(formula, mathNamespace)),
+    };
+  });
+  return { ...result, rows };
 }
 
 const latex = [
@@ -92,8 +110,9 @@ const latex = [
 test('LaTeX-Zeilenumbrüche und Lösungen erscheinen als eigene Absätze im EWH', { timeout: 60000 }, async (t) => {
   const evaluate = await openDomBrowser(t);
   await t.test('mit Lösungen', async () => {
-    const paragraphs = await evaluate(importLatexIntoTemplate, { latex, includeSolutions: true });
-    assert.deepEqual(paragraphs, [
+    const result = await evaluate(importLatexIntoTemplate, { latex, includeSolutions: true });
+    assert.equal(result.imported, true, result.status.message);
+    assert.deepEqual(result.rows.flatMap((row) => row.paragraphs), [
       { text: 'Erste Zeile', italic: true, bullet: null },
       { text: 'zweite Zeile', italic: true, bullet: null },
       { text: 'dritte Zeile.', italic: true, bullet: null },
@@ -114,8 +133,9 @@ test('LaTeX-Zeilenumbrüche und Lösungen erscheinen als eigene Absätze im EWH'
     ]);
   });
   await t.test('ohne Lösungen', async () => {
-    const paragraphs = await evaluate(importLatexIntoTemplate, { latex, includeSolutions: false });
-    assert.deepEqual(paragraphs, [
+    const result = await evaluate(importLatexIntoTemplate, { latex, includeSolutions: false });
+    assert.equal(result.imported, true, result.status.message);
+    assert.deepEqual(result.rows.flatMap((row) => row.paragraphs), [
       { text: 'Erste Zeile', italic: false, bullet: null },
       { text: 'zweite Zeile', italic: false, bullet: null },
       { text: 'dritte Zeile.', italic: false, bullet: null },
@@ -123,6 +143,68 @@ test('LaTeX-Zeilenumbrüche und Lösungen erscheinen als eigene Absätze im EWH'
       { text: 'Erste Teilaufgabe.', italic: false, bullet: null },
       { text: 'Zweite Teilaufgabe.', italic: false, bullet: null },
       { text: 'Begründe deine Antwort.', italic: false, bullet: null },
+    ]);
+  });
+});
+
+test('Nachgestellte LaTeX-Lösungslisten werden den passenden EWH-Zeilen zugeordnet', { timeout: 60000 }, async (t) => {
+  const evaluate = await openDomBrowser(t);
+  const tasks = [
+    '\\begin{Aufgabe}[BE: 10]',
+    'Gemeinsame Einleitung.',
+    '\\begin{tasks}',
+    '\\task Frage A. \\lsg{Hinweis zu A.}',
+    '\\task Frage B.',
+    '\\end{tasks}',
+  ];
+  const answers = [
+    '\\task \\begin{itemize}\\item Lösung A.\\item Ergänzung zu A.\\end{itemize}',
+    '\\task \\begin{itemize}\\item Lösung B mit $x$.\\end{itemize}',
+  ];
+  const importFile = (open, close, entries = answers) => (
+    [...tasks, open, '\\begin{tasks}', ...entries, '\\end{tasks}', close, '\\end{Aufgabe}'].join('\n')
+  );
+  const expectedRows = [
+    {
+      label: '(1a)', formulas: [],
+      paragraphs: [
+        { text: 'Gemeinsame Einleitung.', italic: true, bullet: null },
+        { text: 'Frage A.', italic: true, bullet: null },
+        { text: 'Hinweis zu A.', italic: false, bullet: null },
+        { text: 'Lösung A.', italic: false, bullet: '-' },
+        { text: 'Ergänzung zu A.', italic: false, bullet: '-' },
+      ],
+    },
+    {
+      label: '(1b)', formulas: ['x'],
+      paragraphs: [
+        { text: 'Frage B.', italic: true, bullet: null },
+        { text: 'Lösung B mit .', italic: false, bullet: '-' },
+      ],
+    },
+  ];
+  for (const [open, close] of [['\\liniert[3cm]{', '}'], ['\\lsg{', '}'], ['\\begin{lsg}', '\\end{lsg}']]) {
+    await t.test(open, async () => {
+      const result = await evaluate(importLatexIntoTemplate, { latex: importFile(open, close), includeSolutions: true });
+      assert.equal(result.imported, true, result.status.message);
+      assert.deepEqual(result.rows, expectedRows);
+    });
+  }
+  await t.test('abweichende Anzahl an Lösungen', async () => {
+    const latex = importFile('\\liniert{', '}', answers.slice(0, 1));
+    const result = await evaluate(importLatexIntoTemplate, { latex, includeSolutions: true });
+    assert.equal(result.imported, false);
+    assert.equal(result.unchanged, true);
+    assert.equal(result.status.type, 'error');
+    assert.match(result.status.message, /Aufgabe 1 enthält 2 Teilaufgaben und 1 Lösungseintrag/);
+  });
+  await t.test('Lösungsschalter ist aus', async () => {
+    const latex = importFile('\\liniert{', '}', answers.slice(0, 1));
+    const result = await evaluate(importLatexIntoTemplate, { latex, includeSolutions: false });
+    assert.equal(result.imported, true, result.status.message);
+    assert.deepEqual(result.rows.map((row) => [row.label, row.paragraphs.map((paragraph) => paragraph.text)]), [
+      ['(1a)', ['Gemeinsame Einleitung.', 'Frage A.']],
+      ['(1b)', ['Frage B.']],
     ]);
   });
 });

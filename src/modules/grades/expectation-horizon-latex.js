@@ -174,14 +174,24 @@ export function stripExpectationHorizonLatexComments(text) {
   return String(text || "").replace(/\\[^\n]|%[^\n]*/g, (token) => token.startsWith("%") ? "" : token);
 }
 
-export function splitExpectationHorizonLatexSubTasks(source) {
+function scanExpectationHorizonLatexTaskLists(source, collectSolutions = false) {
   const tokens = /\\(?:(begin|end)\s*\{([^{}\s]+)\}|([a-zA-Z]+)\*?|[^\n])|\$\$?|[{}]/g;
   const parts = [[]];
   const environments = [];
+  const solutionLists = [];
   let cursor = 0;
   let braceDepth = 0;
   let mathEnd = "";
   let foundTask = false;
+  let closedTaskList = false;
+  let solutionEnvironment = null;
+  const collectSolutionList = (start, content, end) => {
+    const list = scanExpectationHorizonLatexTaskLists(content);
+    if (!list.closedTaskList) return;
+    parts.at(-1).push(source.slice(cursor, start));
+    solutionLists.push(list.parts);
+    cursor = end;
+  };
   for (const match of source.matchAll(tokens)) {
     if (match.index < cursor) continue;
     const [token, boundary, environment, command] = match;
@@ -201,15 +211,31 @@ export function splitExpectationHorizonLatexSubTasks(source) {
 
     const atTop = environments.length === 0;
     const insideTopTaskList = environments.length === 1 && environments[0] === "tasks";
+    const tokenEnd = match.index + token.length;
+    if (collectSolutions && closedTaskList && foundTask) {
+      if (atTop && (command === "liniert" || command === "lsg")) {
+        const argument = readExpectationHorizonLatexSolutionArgument(source, tokenEnd);
+        if (argument) collectSolutionList(match.index, argument.content, argument.end);
+      }
+      if (atTop && boundary === "begin" && environment === "lsg") {
+        solutionEnvironment = { start: match.index, contentStart: skipExpectationHorizonLatexOptionalArguments(source, tokenEnd) };
+      }
+      if (solutionEnvironment && boundary === "end" && environment === "lsg" && environments.length === 1 && environments[0] === "lsg") {
+        collectSolutionList(solutionEnvironment.start, source.slice(solutionEnvironment.contentStart, match.index), tokenEnd);
+        solutionEnvironment = null;
+      }
+    }
+
     const startsList = boundary === "begin" && environment === "tasks" && atTop;
     const endsList = boundary === "end" && environment === "tasks" && insideTopTaskList;
+    if (endsList) closedTaskList = true;
     if (boundary === "begin") environments.push(environment);
     if (boundary === "end" && environments.at(-1) === environment) environments.pop();
 
     const startsTask = command === "task" && (atTop || insideTopTaskList);
     if (!startsList && !endsList && !startsTask) continue;
     parts.at(-1).push(source.slice(cursor, match.index));
-    cursor = match.index + token.length;
+    cursor = tokenEnd;
     if (startsList) {
       cursor = skipExpectationHorizonLatexOptionalArguments(source, cursor, EXPECTATION_HORIZON_LATEX_TASK_ARGUMENT_DELIMITERS);
     }
@@ -219,9 +245,40 @@ export function splitExpectationHorizonLatexSubTasks(source) {
       cursor = skipExpectationHorizonLatexOptionalArguments(source, cursor);
     }
   }
-  if (!foundTask) return [];
   parts.at(-1).push(source.slice(cursor));
-  return parts.map((part) => part.join("\n"));
+  return {
+    parts: foundTask ? parts.map((part) => part.join("\n")) : [],
+    solutionLists,
+    closedTaskList
+  };
+}
+
+export function splitExpectationHorizonLatexSubTasks(source, options = {}) {
+  const { parts, solutionLists } = scanExpectationHorizonLatexTaskLists(source, options.includeSolutions === true);
+  for (const solutions of solutionLists) {
+    if (solutions.length !== parts.length) {
+      const taskLabel = parts.length === 1 ? "Teilaufgabe" : "Teilaufgaben";
+      const solutionLabel = solutions.length === 1 ? "Lösungseintrag" : "Lösungseinträge";
+      throw new Error(`Aufgabe ${options.taskNumber ?? 1} enthält ${parts.length} ${taskLabel} und ${solutions.length} ${solutionLabel}. Bitte die LaTeX-Listen abgleichen.`);
+    }
+    solutions.forEach((solution, index) => {
+      parts[index] += `\n\\lsg{${solution}}`;
+    });
+  }
+  return parts;
+}
+
+function readExpectationHorizonLatexSolutionArgument(source, start) {
+  let openIndex = skipExpectationHorizonLatexOptionalArguments(source, start);
+  while (openIndex < source.length && /\s/.test(source[openIndex])) {
+    openIndex += 1;
+  }
+  const closeIndex = source[openIndex] === "{" ? findExpectationHorizonLatexMatchingBrace(source, openIndex) : -1;
+  if (closeIndex < 0) return null;
+  return {
+    content: source.slice(openIndex + 1, closeIndex),
+    end: skipExpectationHorizonLatexOptionalArguments(source, closeIndex + 1)
+  };
 }
 
 function processExpectationHorizonLatexSolutionCommands(text, includeSolutions) {
@@ -234,22 +291,17 @@ function processExpectationHorizonLatexSolutionCommands(text, includeSolutions) 
     if (index < cursor) {
       continue;
     }
-    const afterName = index + match[0].length;
-    let openIndex = skipExpectationHorizonLatexOptionalArguments(source, afterName);
-    while (openIndex < source.length && /\s/.test(source[openIndex])) {
-      openIndex += 1;
-    }
-    const closeIndex = source[openIndex] === "{" ? findExpectationHorizonLatexMatchingBrace(source, openIndex) : -1;
-    if (closeIndex < 0) {
+    const argument = readExpectationHorizonLatexSolutionArgument(source, index + match[0].length);
+    if (!argument) {
       continue;
     }
     result += source.slice(cursor, index);
     result += includeSolutions
       ? EXPECTATION_HORIZON_LATEX_SOLUTION_START
-      + source.slice(openIndex + 1, closeIndex)
+      + argument.content
       + EXPECTATION_HORIZON_LATEX_SOLUTION_END
       : " ";
-    cursor = skipExpectationHorizonLatexOptionalArguments(source, closeIndex + 1);
+    cursor = argument.end;
   }
   return result + source.slice(cursor);
 }

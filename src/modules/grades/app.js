@@ -20371,6 +20371,7 @@ class GradesApp {
     let collecting = false;
     let buffer = [];
     let currentMeta = null;
+    let taskNumber = 0;
     lines.forEach((rawLine) => {
       let rest = String(rawLine || "");
       while (rest.length) {
@@ -20390,7 +20391,8 @@ class GradesApp {
         if (endIndex >= 0) {
           buffer.push(rest.slice(0, endIndex));
           const source = buffer.join("\n");
-          const subTasks = splitExpectationHorizonLatexSubTasks(source);
+          taskNumber += 1;
+          const subTasks = splitExpectationHorizonLatexSubTasks(source, { includeSolutions, taskNumber });
           const content = subTasks.length ? "" : cleanExpectationHorizonLatexTask(source, { includeSolutions });
           if (subTasks.length || this.getExpectationHorizonLatexTaskPlainText(content)) {
             tasks.push({
