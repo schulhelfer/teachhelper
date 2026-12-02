@@ -166,11 +166,12 @@
         </div>
 
         <div id="tutorial-plan-file-actions" class="row sitzplan-row">
-          <button id="import-plan" class="primary flex-1"
-            title="Gespeicherten Sitzplan laden">Sitzplan<br>laden</button>
-          <button id="export-plan" class="primary flex-1"
-            title="Aktuellen Sitzplan als Datei speichern">Sitzplan<br>speichern</button>
-          <button id="print-plan" class="primary flex-1">Sitzplan<br>drucken</button>
+          <button type="button" id="import-plan" class="primary flex-1 app-action-icon"
+            aria-label="Sitzplan laden" title="Gespeicherten Sitzplan laden">📂</button>
+          <button type="button" id="export-plan" class="primary flex-1 app-action-icon"
+            aria-label="Sitzplan speichern" title="Aktuellen Sitzplan als Datei speichern">💾</button>
+          <button type="button" id="print-plan" class="primary flex-1 app-action-icon" aria-haspopup="dialog"
+            aria-label="Sitzplan drucken" title="Sitzplan drucken">🖨️</button>
           <input id="import-plan-file" type="file" accept="application/json,.json" hidden />
         </div>
         <section id="course-seatplans" class="course-seatplans" aria-label="Gespeicherte Kurs-Sitzpläne" hidden>
@@ -192,6 +193,7 @@
             <span class="course-grade-bar-mode-label">Einzelnote</span>
             <span class="course-grade-bar-chevron" aria-hidden="true">▾</span>
           </button>
+          <span id="course-grade-room" class="course-grade-bar-room" hidden></span>
           <span id="course-grade-progress" class="course-grade-bar-progress" role="status" aria-live="polite"></span>
           <button type="button" id="course-grade-overlay-reset"
             class="ghost dialog-icon-button app-action-icon course-grade-bar-reset"
@@ -211,7 +213,6 @@
             class="primary dialog-icon-button app-action-icon course-grade-bar-save"
             aria-label="Eingaben speichern" data-tooltip="Eingaben speichern">💾</button>
         </div>
-        <h1 id="print-plan-title" class="print-plan-title" aria-hidden="true"></h1>
         <div class="grid-wrap">
           <div id="grid" class="grid" aria-label="Sitzraster"></div>
           <div class="suggest-progress" id="suggest-progress" aria-live="polite">
@@ -225,6 +226,24 @@
         </div>
       </main>
 
+      <dialog id="print-preview-dialog" class="seatplan-print-preview" aria-labelledby="print-preview-title"
+        data-dialog-resize="off">
+        <form method="dialog" class="dialog-form">
+          <div class="dialog-header">
+            <h2 id="print-preview-title" class="dialog-title">Druckvorschau</h2>
+          </div>
+          <div class="seatplan-print-scroll" role="region" aria-label="Sitzplanvorschau" tabindex="0" autofocus>
+            <div class="seatplan-print-sheet">
+              <p id="print-preview-plan-title" class="seatplan-print-title"></p>
+              <div id="print-preview-grid"></div>
+            </div>
+          </div>
+          <div class="dialog-actions">
+            <button type="submit" class="ghost">Schließen</button>
+            <button type="button" id="print-preview-confirm" class="primary">Drucken</button>
+          </div>
+        </form>
+      </dialog>
       <dialog id="grid-dialog" aria-labelledby="grid-dialog-title">
         <form id="grid-dialog-form" class="dialog-form">
           <div class="dialog-header">
@@ -412,6 +431,25 @@
           </div>
         </form>
       </dialog>
+      <dialog id="course-seatplan-settings-dialog" aria-labelledby="course-seatplan-settings-title">
+        <form id="course-seatplan-settings-form" class="dialog-form">
+          <div class="dialog-header">
+            <h2 id="course-seatplan-settings-title" class="dialog-title">Raum und Stunden zuordnen</h2>
+          </div>
+          <label for="course-seatplan-room">
+            Raumkürzel
+            <input id="course-seatplan-room" type="text" autocomplete="off">
+          </label>
+          <fieldset class="course-seatplan-slot-fieldset">
+            <legend>Stundenplanblöcke</legend>
+            <div id="course-seatplan-slots" class="course-seatplan-slot-options"></div>
+          </fieldset>
+          <div class="dialog-actions">
+            <button type="button" id="course-seatplan-settings-cancel" class="ghost">Abbrechen</button>
+            <button type="submit" class="primary">Speichern</button>
+          </div>
+        </form>
+      </dialog>
       <dialog id="export-file-name-dialog" aria-labelledby="export-file-name-dialog-title">
         <form class="dialog-form">
           <div class="dialog-header">
@@ -529,6 +567,13 @@
       </dialog>
       <div id="course-grade-picker" class="course-grade-picker" hidden></div>
     </div>
+
+    <section id="seatplan-print-output" class="seatplan-print-output" hidden>
+      <h1 id="print-output-title" class="seatplan-print-title"></h1>
+      <div id="print-output-grid" class="seatplan-print-fit">
+        <div class="seatplan-print-scale"></div>
+      </div>
+    </section>
 
     <div id="message-stack" class="message-stack" aria-live="polite" aria-atomic="true"></div>
 

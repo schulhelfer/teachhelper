@@ -1,6 +1,7 @@
 import {
   calculateGradeTaskScoreSummary,
   calculateGradeTaskAverageSummary,
+  formatGradeSubTaskLetter,
   getGradeTestDeficitFollowUpTargets,
   getGradeTestScoringTasks,
   isGradeTaskGroupDeficitFollowUpScore,
@@ -72,7 +73,8 @@ import {
 } from "../../shared/school-data/grade-integrity.js";
 import {
   buildStudentNameMatchKey,
-  remapCourseSeatPlan
+  remapCourseSeatPlan,
+  resolveCourseSeatPlan
 } from "../../shared/school-data/seatplan-transfer.js";
 import {
   bindDatabaseReconnectButton,
@@ -20278,7 +20280,9 @@ class GradesApp {
       }
       const subTaskCount = taskEntries.reduce((count, entry) => count + (entry.subTasks?.length || 0), 0);
       const subTaskSummary = subTaskCount ? ` mit ${subTaskCount} Teilaufgabe${subTaskCount === 1 ? "" : "n"}` : "";
-      const pointsNote = subTaskCount ? " Neue Teilaufgaben erhalten zunächst leere BE1-Felder." : "";
+      const pointsNote = taskEntries.some((entry) => entry.subTaskMaxBe)
+        ? " LaTeX-Punkteverteilungen füllen leere BE1-Felder."
+        : subTaskCount ? " Neue Teilaufgaben erhalten zunächst leere BE1-Felder." : "";
       const shouldUpdateTable = await this.showConfirmMessage(
         `Die LaTeX-Datei enthält ${taskEntries.length} Aufgabe${taskEntries.length === 1 ? "" : "n"}${subTaskSummary}. Soll die BE-Tabelle entsprechend ergänzt werden?${pointsNote}`,
         {
@@ -20366,51 +20370,31 @@ class GradesApp {
     const includeSolutions = options.includeSolutions === true;
     const beginMarker = "\\begin{Aufgabe}";
     const endMarker = "\\end{Aufgabe}";
-    const lines = stripExpectationHorizonLatexComments(String(text || "").replace(/\r\n?/g, "\n")).split("\n");
+    const source = stripExpectationHorizonLatexComments(String(text || "").replace(/\r\n?/g, "\n"));
     const tasks = [];
-    let collecting = false;
-    let buffer = [];
-    let currentMeta = null;
+    let cursor = 0;
     let taskNumber = 0;
-    lines.forEach((rawLine) => {
-      let rest = String(rawLine || "");
-      while (rest.length) {
-        if (!collecting) {
-          const beginIndex = rest.indexOf(beginMarker);
-          if (beginIndex < 0) {
-            return;
-          }
-          rest = rest.slice(beginIndex + beginMarker.length);
-          const optionalArguments = this.extractExpectationHorizonLatexLeadingOptionalArguments(rest);
-          currentMeta = this.parseExpectationHorizonLatexTaskMetadata(optionalArguments.args);
-          rest = optionalArguments.rest;
-          collecting = true;
-          buffer = [];
-        }
-        const endIndex = rest.indexOf(endMarker);
-        if (endIndex >= 0) {
-          buffer.push(rest.slice(0, endIndex));
-          const source = buffer.join("\n");
-          taskNumber += 1;
-          const subTasks = splitExpectationHorizonLatexSubTasks(source, { includeSolutions, taskNumber });
-          const content = subTasks.length ? "" : cleanExpectationHorizonLatexTask(source, { includeSolutions });
-          if (subTasks.length || this.getExpectationHorizonLatexTaskPlainText(content)) {
-            tasks.push({
-              content,
-              maxBe: subTasks.length ? null : currentMeta?.maxBe ?? null,
-              ...(subTasks.length ? { subTasks: subTasks.map((part) => cleanExpectationHorizonLatexTask(part, { includeSolutions })) } : {})
-            });
-          }
-          collecting = false;
-          buffer = [];
-          currentMeta = null;
-          rest = rest.slice(endIndex + endMarker.length);
-          continue;
-        }
-        buffer.push(rest);
-        return;
+    while (cursor < source.length) {
+      const beginIndex = source.indexOf(beginMarker, cursor);
+      if (beginIndex < 0) break;
+      const bodyStart = beginIndex + beginMarker.length;
+      const endIndex = source.indexOf(endMarker, bodyStart);
+      if (endIndex < 0) break;
+      cursor = endIndex + endMarker.length;
+      taskNumber += 1;
+      const { args, rest } = this.extractExpectationHorizonLatexLeadingOptionalArguments(source.slice(bodyStart, endIndex));
+      const subTasks = splitExpectationHorizonLatexSubTasks(rest, { includeSolutions, taskNumber });
+      const { maxBe, subTaskMaxBe } = this.parseExpectationHorizonLatexTaskMetadata(args, taskNumber, subTasks.length);
+      const content = subTasks.length ? "" : cleanExpectationHorizonLatexTask(rest, { includeSolutions });
+      if (subTasks.length || this.getExpectationHorizonLatexTaskPlainText(content)) {
+        tasks.push({
+          content,
+          maxBe: subTasks.length ? null : maxBe,
+          ...(subTaskMaxBe ? { subTaskMaxBe } : {}),
+          ...(subTasks.length ? { subTasks: subTasks.map((part) => cleanExpectationHorizonLatexTask(part, { includeSolutions })) } : {})
+        });
       }
-    });
+    }
     return tasks;
   }
 
@@ -20440,10 +20424,29 @@ class GradesApp {
     return { args, rest: result };
   }
 
-  parseExpectationHorizonLatexTaskMetadata(optionalArguments = []) {
-    const args = Array.isArray(optionalArguments) ? optionalArguments : [];
-    for (const rawArg of args) {
-      const match = String(rawArg || "").match(/\bBE\s*:\s*([0-9]+(?:[,.][0-9])?)(?=\s*(?:$|,\s*(?![0-9])|;|\)|\]|[A-Za-zÄÖÜäöüß]))/i);
+  parseExpectationHorizonLatexTaskMetadata(optionalArguments, taskNumber, subTaskCount) {
+    for (const argument of optionalArguments) {
+      const field = argument.match(/\bBE\s*:\s*([^;)\]]*)/i)?.[1].split(/,\s*(?=[A-Za-zÄÖÜäöüß]|$)/, 1)[0];
+      if (field && /[+=]/.test(field)) {
+        const [distribution, expectedTotal, ...extraTotals] = field.split("=");
+        const parsedValues = distribution.split("+").map(parseGradeBeValue);
+        const total = expectedTotal === undefined ? null : parseGradeBeValue(expectedTotal);
+        if (extraTotals.length
+          || parsedValues.some(({ valid, value }) => !valid || !Number.isFinite(value) || value <= 0)
+          || (total && (!total.valid || !Number.isFinite(total.value) || total.value <= 0))) {
+          throw new Error(`Die BE-Punkteverteilung für Aufgabe ${taskNumber} ist ungültig. Bitte positive ganze oder halbe BE angeben.`);
+        }
+        const subTaskMaxBe = parsedValues.map(({ value }) => value);
+        if (subTaskMaxBe.length !== subTaskCount) {
+          throw new Error(`Bei Aufgabe ${taskNumber} passt die Anzahl der BE-Summanden (${subTaskMaxBe.length}) nicht zur Anzahl der Teilaufgaben (${subTaskCount}).`);
+        }
+        const sum = subTaskMaxBe.reduce((result, value) => result + value, 0);
+        if (total && total.value !== sum) {
+          throw new Error(`Die BE-Summanden für Aufgabe ${taskNumber} ergeben ${formatGradeBeValue(sum)} BE. Angegeben sind ${formatGradeBeValue(total.value)} BE.`);
+        }
+        return { maxBe: null, subTaskMaxBe };
+      }
+      const match = argument.match(/\bBE\s*:\s*([0-9]+(?:[,.][0-9])?)(?=\s*(?:$|,\s*(?![0-9])|;|\)|\]|[A-Za-zÄÖÜäöüß]))/i);
       if (!match) {
         continue;
       }
@@ -20471,8 +20474,12 @@ class GradesApp {
       return { gradeTasks: tasks, taskIdRemap, changed: false };
     }
 
-    const scoredIds = new Set(Object.values(draft.entries || {})
-      .flatMap((entry) => Object.keys(normalizeGradeTestScores(entry?.testScores))));
+    const highestScoresByTaskId = new Map();
+    for (const entry of Object.values(draft.entries || {})) {
+      for (const [taskId, score] of Object.entries(normalizeGradeTestScores(entry?.testScores))) {
+        highestScoresByTaskId.set(taskId, Math.max(highestScoresByTaskId.get(taskId) ?? 0, score));
+      }
+    }
     const usedIds = new Set(tasks.flatMap((task) => [task.id, ...(task.subTasks || []).map((part) => part.id)]));
     let addedColumns = 0;
     let filledMaxBe = 0;
@@ -20493,7 +20500,7 @@ class GradesApp {
         }
         return;
       }
-      if (!task.subTasks?.length && scoredIds.has(task.id)) {
+      if (!task.subTasks?.length && highestScoresByTaskId.has(task.id)) {
         throw new Error(`Aufgabe ${index + 1} hat bereits BE2 als Gesamtwert. Bitte zuerst die Teilaufgaben in der App anlegen und die Punkte zuordnen.`);
       }
       task.subTasks ||= [];
@@ -20504,6 +20511,17 @@ class GradesApp {
         if (existingTask && firstPart) taskIdRemap.set(task.id, id);
         addedColumns += 1;
       }
+      entry.subTaskMaxBe?.forEach((maxBe, partIndex) => {
+        const part = task.subTasks[partIndex];
+        if (part.maxBe !== null) return;
+        const highestScore = highestScoresByTaskId.get(part.id) ?? 0;
+        if (highestScore > maxBe) {
+          const label = `${index + 1}${formatGradeSubTaskLetter(partIndex)}`;
+          throw new Error(`Teilaufgabe ${label} hat bereits ${formatGradeBeValue(highestScore)} BE2. Der LaTeX-Wert von ${formatGradeBeValue(maxBe)} BE1 ist zu niedrig.`);
+        }
+        part.maxBe = maxBe;
+        filledMaxBe += 1;
+      });
     });
     return {
       gradeTasks: normalizeGradeTestTasks(tasks, { ensureDefault: false }),
@@ -31829,6 +31847,7 @@ class GradesApp {
         showGradeStudentPortraits: this.shouldShowGradeStudentPortraits(),
         plan: importPayload.plan,
         seatPlans: mode === "roster" ? importPayload.seatPlans : null,
+        courseSlots: mode === "roster" ? this.listCourseSeatplanSlots(course) : null,
         pickerConfig: mode === "picker" ? importPayload.pickerConfig : null,
         contextToken: importPayload.contextToken,
         rosterToken: importPayload.rosterToken,
@@ -31872,6 +31891,7 @@ class GradesApp {
         ...roster,
         ok: true,
         courseName: String(course.name || "Kurs"),
+        courseSlots: this.listCourseSeatplanSlots(course),
         showGradeStudentPortraits: this.shouldShowGradeStudentPortraits()
       });
     } catch {
@@ -32395,24 +32415,27 @@ class GradesApp {
     if (!this.courseAllowsGrades(course)) {
       return false;
     }
-    const plan = this.store.getGradeSeatPlan(courseKey);
     const seatPlans = this.store.listGradeSeatPlans(courseKey);
     const lessonId = Number(lesson?.id || 0);
+    const lessonSlotId = Number(lesson?.slotId || 0);
     const lessonDate = String(lesson?.lessonDate || "").trim();
+    const plan = resolveCourseSeatPlan(seatPlans, lessonSlotId)?.plan || null;
     const students = this.buildCourseSeatplanStudents(courseKey);
     const contextState = this.buildCourseSeatplanContextState(courseKey, lessonDate, students);
-    const gradeConfig = this.buildCourseSeatplanGradeConfig(courseKey, lessonDate, students);
+    const gradeConfig = lessonId ? this.buildCourseSeatplanGradeConfig(courseKey, lessonDate, students) : null;
     const gradeAssessment = contextState.assessmentPayload;
     window.dispatchEvent(new CustomEvent("classroom:grades-course-seatplan-open", {
       detail: {
         source: "iframe",
         courseId: courseKey,
         lessonId: lessonId || 0,
+        lessonSlotId,
         lessonDate,
         courseName: String(course?.name || "Kurs"),
         students,
         plan,
         seatPlans,
+        courseSlots: this.listCourseSeatplanSlots(course),
         contextToken: contextState.contextToken,
         rosterToken: contextState.rosterToken,
         gradeConfig,
@@ -32422,6 +32445,11 @@ class GradesApp {
       }
     }));
     return true;
+  }
+
+  listCourseSeatplanSlots(course) {
+    return this.store.listSlotsForYear(course.schoolYearId)
+      .filter(slot => Number(slot.courseId) === Number(course.id) && slot.placement !== "break");
   }
 
   async activateGradeSeatplanTrigger(lessonId) {
@@ -32671,8 +32699,9 @@ class GradesApp {
     const requestId = String(detail?.requestId || "");
     const courseId = Number(detail?.courseId || 0);
     const lessonDate = String(detail?.lessonDate || "").trim();
+    const lesson = this.store.getLessonById(Number(detail?.lessonId || 0));
     const requestContextToken = String(detail?.contextToken || "");
-    if (!requestId || !courseId) {
+    if (!requestId || !courseId || !lesson || Number(lesson.courseId) !== courseId || lesson.lessonDate !== lessonDate) {
       this.dispatchCourseSeatplanGradeConfigResult({
         requestId,
         courseId,
@@ -32702,11 +32731,14 @@ class GradesApp {
       return true;
     }
     try {
-      const config = await this.withTemporaryGradeCourse(
+      const { config, seatPlans } = await this.withTemporaryGradeCourse(
         courseId,
-        () => this.buildCourseSeatplanGradeConfig(courseId, lessonDate, null, {
-          entryMode: detail?.entryMode,
-          occurrenceCategoryId: detail?.occurrenceCategoryId
+        () => ({
+          config: this.buildCourseSeatplanGradeConfig(courseId, lessonDate, null, {
+            entryMode: detail?.entryMode,
+            occurrenceCategoryId: detail?.occurrenceCategoryId
+          }),
+          seatPlans: this.store.listGradeSeatPlans(courseId)
         })
       );
       if (!config || !Array.isArray(config.categories) || config.categories.length === 0) {
@@ -32726,6 +32758,8 @@ class GradesApp {
         ok: true,
         contextToken: config.contextToken,
         rosterToken: config.rosterToken,
+        lessonSlotId: Number(lesson.slotId || 0),
+        seatPlans,
         config
       });
       return true;
@@ -33042,10 +33076,16 @@ class GradesApp {
     const lessonDate = String(detail?.lessonDate || "").trim();
     const contextToken = String(detail?.contextToken || "");
     const rosterToken = String(detail?.rosterToken || "");
-    const action = detail?.action === "activate" || detail?.action === "delete" ? detail.action : "create";
+    const action = detail?.action ?? "create";
     const planId = String(detail?.planId || "");
     const plan = detail?.plan && typeof detail.plan === "object" ? detail.plan : null;
-    if (!requestId || !courseId || !contextToken || !rosterToken || (action === "create" ? !plan : !planId)) {
+    const settings = detail?.settings;
+    if (
+      !requestId || !courseId || !contextToken || !rosterToken
+      || !["activate", "delete", "create", "settings"].includes(action)
+      || (action === "create" ? !plan : !planId)
+      || (action === "settings" && (!isRecord(settings) || typeof settings.room !== "string" || !Array.isArray(settings.slotIds)))
+    ) {
       this.dispatchCourseSeatplanSaveResult({
         requestId,
         courseId,
@@ -33085,11 +33125,12 @@ class GradesApp {
           staleError.code = "STALE_GRADE_CONTEXT";
           throw staleError;
         }
-        const result = action === "activate"
-          ? this.store.setCurrentGradeSeatPlan(courseId, planId)
-          : action === "delete"
-            ? this.store.deleteGradeSeatPlan(courseId, planId)
-            : this.store.createGradeSeatPlan(courseId, plan);
+        const result = {
+          activate: () => this.store.setCurrentGradeSeatPlan(courseId, planId),
+          delete: () => this.store.deleteGradeSeatPlan(courseId, planId),
+          create: () => this.store.createGradeSeatPlan(courseId, plan),
+          settings: () => this.store.updateGradeSeatPlanSettings(courseId, planId, settings),
+        }[action]();
         if (!result) {
           throw new Error("Sitzplan konnte nicht sicher gespeichert werden.");
         }
@@ -33105,8 +33146,12 @@ class GradesApp {
         action,
         selectedPlanId: action === "create" ? saved.row?.id || '' : planId,
         updatedAt: saved.row?.updatedAt || new Date().toISOString(),
-        message: action === "activate" ? "Sitzplan ist jetzt aktuell."
-          : action === "delete" ? "Sitzplan gelöscht." : "Sitzplan im Notenmodul gespeichert."
+        message: {
+          activate: "Sitzplan ist jetzt der Standard.",
+          delete: "Sitzplan gelöscht.",
+          create: "Sitzplan im Notenmodul gespeichert.",
+          settings: "Raum und Stundenplan-Zuordnungen gespeichert."
+        }[action]
       });
       return true;
     } catch (error) {

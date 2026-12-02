@@ -1,5 +1,6 @@
 import { normalizeGradeTestTasks, getGradeTestScoringTasks } from "../../shared/school-data/grade-test-tasks.js";
 import { normalizeRandomPickerSpinDurationMs } from "../../shared/random-picker-settings.js";
+import { normalizeCourseSeatPlanRoom } from "../../shared/school-data/seatplan-transfer.js";
 import {
   deleteCourseCascadeInPlace,
   getDefaultQualificationPhaseEndDates,
@@ -79,6 +80,10 @@ function cloneJsonValue(value, fallback = null) {
   }
 }
 
+function normalizeGradeSeatPlanSlotIds(value) {
+  return [...new Set((Array.isArray(value) ? value : []).filter(id => Number.isSafeInteger(id) && id > 0))]
+    .sort((left, right) => left - right);
+}
 
 
 
@@ -2857,6 +2862,8 @@ export class WorkspaceStore {
       courseId: id,
       id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
       plan: normalizedPlan,
+      room: "",
+      slotIds: [],
       createdAt: now,
       updatedAt: now,
       isCurrent: rows.length === 0
@@ -2873,6 +2880,36 @@ export class WorkspaceStore {
     this.gradeVaultState.gradeSeatPlans.forEach((item) => {
       if (Number(item.courseId) === id) item.isCurrent = item === selected;
     });
+    this._saveGradeVault();
+    return cloneJsonValue(selected, null);
+  }
+
+  updateGradeSeatPlanSettings(courseId, planId, { room, slotIds } = {}) {
+    const id = Number(courseId);
+    const rows = this.gradeVaultState.gradeSeatPlans.filter(item => Number(item.courseId) === id);
+    const selected = rows.find(item => item.id === planId);
+    if (!selected || typeof room !== "string" || !Array.isArray(slotIds)) return null;
+    for (const slotId of slotIds) {
+      const slot = Number.isSafeInteger(slotId) ? this.getSlot(slotId) : null;
+      if (!slot || slot.placement === "break" || Number(slot.courseId) !== id) {
+        throw new Error("Ein ausgewählter Stundenplanblock gehört nicht mehr zum Kurs. Bitte den Sitzplan neu öffnen.");
+      }
+    }
+
+    const assigned = new Set(slotIds);
+    const updatedAt = new Date().toISOString();
+    for (const row of rows) {
+      if (row === selected) continue;
+      const previous = row.slotIds || [];
+      const remaining = previous.filter(slotId => !assigned.has(slotId));
+      if (remaining.length !== previous.length) {
+        row.slotIds = remaining;
+        row.updatedAt = updatedAt;
+      }
+    }
+    selected.room = normalizeCourseSeatPlanRoom(room);
+    selected.slotIds = normalizeGradeSeatPlanSlotIds(slotIds);
+    selected.updatedAt = updatedAt;
     this._saveGradeVault();
     return cloneJsonValue(selected, null);
   }
@@ -2908,7 +2945,14 @@ export class WorkspaceStore {
     if (existing) {
       Object.assign(existing, row, { id: existing.id, createdAt: existing.createdAt, isCurrent: true });
     } else {
-      this.gradeVaultState.gradeSeatPlans.push({ ...row, id: `${Date.now()}-${Math.random().toString(36).slice(2)}`, createdAt: row.updatedAt, isCurrent: true });
+      this.gradeVaultState.gradeSeatPlans.push({
+        ...row,
+        id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+        room: "",
+        slotIds: [],
+        createdAt: row.updatedAt,
+        isCurrent: true
+      });
     }
     this._saveGradeVault();
     return cloneJsonValue(row, null);
@@ -5043,6 +5087,8 @@ WorkspaceStore.prototype.normalizeGradeVaultState = function (rawVaultState = nu
         courseId: Number(item.courseId),
         id: String(item.id || `legacy-${Number(item.courseId)}-${index}`),
         plan,
+        room: normalizeCourseSeatPlanRoom(item.room),
+        slotIds: normalizeGradeSeatPlanSlotIds(item.slotIds),
         createdAt: String(item.createdAt || item.updatedAt || ""),
         updatedAt: String(item.updatedAt || ""),
         isCurrent: item.isCurrent === true
@@ -5120,6 +5166,11 @@ WorkspaceStore.prototype.normalizeGradeVaultState = function (rawVaultState = nu
     const current = rows.find((item) => item.isCurrent)
       || rows.slice().sort((left, right) => String(right.createdAt).localeCompare(String(left.createdAt)))[0];
     rows.forEach((item) => { item.isCurrent = item === current; });
+    const assigned = new Set();
+    rows.slice().sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)).forEach(item => {
+      item.slotIds = item.slotIds.filter(slotId => !assigned.has(slotId));
+      item.slotIds.forEach(slotId => assigned.add(slotId));
+    });
   });
   const pickerConfigsByCourseId = new Map();
   normalized.gradePickerConfigs.forEach((item) => {

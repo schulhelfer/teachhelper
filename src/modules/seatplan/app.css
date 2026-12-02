@@ -5,7 +5,34 @@
         .course-seatplan-item.is-current { border-color: var(--accent); }
         .course-seatplan-item.is-selected { background: var(--highlight-neutral-soft); }
         .course-seatplan-item-actions { display: flex; flex-wrap: wrap; gap: 5px; }
-        .course-seatplan-item-actions button { font-size: 0.8rem; padding: 5px 8px; }
+        .course-seatplan-slot-fieldset {
+          min-width: 0;
+          margin: 0;
+          border: 1px solid var(--control-border);
+          border-radius: 10px;
+        }
+
+        .course-seatplan-slot-options {
+          display: grid;
+          gap: 8px;
+          max-height: min(45vh, 20rem);
+          overflow: auto;
+        }
+
+        .course-seatplan-slot-options .course-seatplan-slot-option {
+          display: flex;
+          align-items: flex-start;
+          gap: 8px;
+          margin: 0;
+          padding: 4px;
+          cursor: pointer;
+        }
+
+        .course-seatplan-slot-option small {
+          display: block;
+          color: var(--muted);
+        }
+
         :root {
           --bg: #0f172a;
           --panel: #111827;
@@ -69,7 +96,6 @@
           --motion-fast: 150ms;
           --motion-medium: 220ms;
           --motion-ease: cubic-bezier(0.2, 0.7, 0.2, 1);
-          --print-scale: 1;
 }
 
 .step-actions-centered {
@@ -525,25 +551,116 @@
 
         .row.sitzplan-row>button {
           min-width: 0;
-          text-align: center;
-          display: inline-flex;
-          flex-direction: column;
-          align-items: center;
-          justify-content: center;
-          gap: 2px;
         }
 
-        .print-plan-title {
-          display: none;
-          margin: 0 0 10px;
+        dialog.seatplan-print-preview {
+          width: min(74rem, calc(100% - 24px));
+          min-width: 0;
+          max-width: none;
+          max-height: none;
+          overflow: hidden;
+        }
+
+        .seatplan-print-preview .dialog-form {
+          max-height: calc(100vh - 26px);
+          max-height: calc(100dvh - 26px);
+        }
+
+        .seatplan-print-preview .dialog-header,
+        .seatplan-print-preview .dialog-actions {
+          flex-shrink: 0;
+        }
+
+        .seatplan-print-scroll {
+          min-height: 0;
+          overflow: auto;
+          border: 1px solid var(--module-surface-border);
+          border-radius: 8px;
+          background: #fff;
+        }
+
+        .seatplan-print-sheet {
+          width: max-content;
+          min-width: 100%;
+          padding: 10px;
+        }
+
+        .seatplan-print-title {
+          width: 100%;
+          margin: 0;
           font-size: 20px;
           font-weight: 800;
           line-height: 1.2;
           text-align: center;
-          color: #000;
-          width: 100%;
+          color: #111827;
           overflow-wrap: anywhere;
-          word-break: break-word;
+        }
+
+        .seatplan-print-sheet .seatplan-print-title {
+          width: auto;
+          max-width: 18rem;
+          margin: 0 0 10px;
+          text-align: left;
+        }
+
+        .grid.seatplan-print-grid {
+          width: max-content;
+          margin-inline: auto;
+        }
+
+        .seatplan-print-grid,
+        .seatplan-print-grid .name {
+          transition: none;
+        }
+
+        .seatplan-print-grid .seat,
+        .seatplan-print-grid .seat-content {
+          cursor: default;
+        }
+
+        .seatplan-print-grid .seat:not(.active) {
+          background: #f3f4f6;
+          border-color: #e5e7eb;
+        }
+
+        .seatplan-print-grid .merge-underlay {
+          inset: -2px;
+        }
+
+        .seatplan-print-output {
+          position: fixed;
+          top: 0;
+          right: 100%;
+          visibility: hidden;
+          width: 262mm;
+          height: 192mm;
+          display: flex;
+          flex-direction: column;
+          align-items: center;
+          gap: 10px;
+          pointer-events: none;
+        }
+
+        .seatplan-print-output .seatplan-print-title {
+          flex: none;
+          display: -webkit-box;
+          -webkit-box-orient: vertical;
+          -webkit-line-clamp: 3;
+          overflow: hidden;
+        }
+
+        .seatplan-print-fit {
+          position: relative;
+          flex: none;
+          overflow: hidden;
+        }
+
+        .seatplan-print-scale {
+          position: absolute;
+          top: 0;
+          left: 0;
+          transform: scale(var(--seatplan-print-scale, 1));
+          transform-origin: top left;
         }
 
         @media print {
@@ -552,76 +669,26 @@
             margin: 8mm;
           }
 
+          html,
           body {
+            height: auto;
             background: #fff;
             color: #000;
             -webkit-print-color-adjust: exact;
             print-color-adjust: exact;
           }
 
-          .app {
-            grid-template-columns: 1fr;
-            height: auto;
-            padding: 0;
-          }
-
-          .side,
-          .message-stack,
-          .toast-stack,
-          #suggest-progress,
-          .main-header,
-          #sidebar-score,
-          #course-grade-overlay,
-          .seat-score,
-          .seat-info,
-          dialog {
+          body > :not(.seatplan-print-output),
+          .seatplan-print-preview::backdrop {
             display: none !important;
           }
 
-          .main {
-            border: none;
-            background: transparent;
-            box-shadow: none;
-            padding: 0;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
+          .seatplan-print-output {
+            position: relative;
+            right: auto;
+            visibility: visible;
+            margin-inline: auto;
             break-inside: avoid;
-            page-break-inside: avoid;
-          }
-
-          .print-plan-title {
-            display: block !important;
-          }
-
-          .grid-wrap {
-            overflow: visible;
-            background: transparent;
-            border: none;
-            margin-top: 0;
-            width: max-content;
-            margin-left: auto;
-            margin-right: auto;
-            break-inside: avoid;
-            page-break-inside: avoid;
-          }
-
-          @supports (zoom: 1) {
-            .grid-wrap {
-              zoom: var(--print-scale, 1);
-              transform: none;
-            }
-          }
-
-          @supports not (zoom: 1) {
-            .grid-wrap {
-              transform: scale(var(--print-scale, 1));
-              transform-origin: top center;
-            }
-          }
-
-          .grid {
-            transition: none;
           }
         }
 
@@ -2097,6 +2164,7 @@
           align-self: center;
           display: inline-flex;
           align-items: center;
+          max-width: 100%;
           margin: 4px 0 8px;
           padding: 4px;
           border-radius: 999px;
@@ -2143,6 +2211,17 @@
           font-size: 11px;
           line-height: 1;
           color: var(--muted);
+        }
+
+        .course-grade-bar-room {
+          min-width: 0;
+          max-width: 14rem;
+          padding: 0 8px;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+          color: var(--text);
+          font-size: 14px;
         }
 
         .course-grade-bar-progress {

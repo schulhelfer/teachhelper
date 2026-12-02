@@ -101,6 +101,11 @@ test('saving the grades roster updates the linked seatplan without replacing its
     setTab('seatplan');
     await openCourse(courseId);
     await waitFor('Saved course plan was not loaded', () => seatName('1-1') === 'Lernperson A');
+    const savedPlanActions = (row) => [...seatplan.querySelectorAll(`${row} .course-seatplan-item-actions > button`)]
+      .map(button => [button.textContent, button.getAttribute('aria-label'), button.title, button.disabled]);
+    const currentActions = savedPlanActions('.course-seatplan-item.is-current');
+    const alternateActions = savedPlanActions('.course-seatplan-item:not(.is-current)');
+    const showSavedPlan = (row) => seatplan.querySelector(`${row} button[aria-label="Sitzplan anzeigen"]`).click();
     const transfer = new view.DataTransfer();
     seat('1-1').querySelector('.seat-content').dispatchEvent(new view.DragEvent('dragstart', {
       bubbles: true, cancelable: true, dataTransfer: transfer,
@@ -130,7 +135,7 @@ test('saving the grades roster updates the linked seatplan without replacing its
       seatplan.querySelectorAll('.course-seatplan-item').length === 3);
     const saved = (await operations.getGradeCourseStateSnapshot(courseId)).gradeSeatPlans
       .find(row => row.plan.seats['1-3'] === String(kept.id)).plan;
-    seatplan.querySelector('.course-seatplan-item.is-current button').click();
+    showSavedPlan('.course-seatplan-item.is-current');
     await waitFor('Saved variant did not adopt the updated roster', () => seatName('1-1') === 'Rufname A');
     const savedVariant = { first: seatName('1-1'), removed: seatName('1-2'), unseated: unseated() };
 
@@ -150,7 +155,7 @@ test('saving the grades roster updates the linked seatplan without replacing its
     grades.canAccessGradeVault = canAccessGradeVault;
     controller.markChanged('grades');
     await waitFor('Empty course roster was ignored', () => seatName('1-1') === '' && !unseated().includes('Lernperson C'));
-    seatplan.querySelector('.course-seatplan-item:not(.is-current) button').click();
+    showSavedPlan('.course-seatplan-item:not(.is-current)');
     const rosterUpdateMadePlanDirty = seatplan.querySelector('#course-seatplan-confirm-dialog').open;
 
     let delayed;
@@ -200,9 +205,21 @@ test('saving the grades roster updates the linked seatplan without replacing its
     bridge.dispose();
     return {
       hiddenName, working, saved, savedVariant, rosterUpdateMadePlanDirty, afterLateResponse, csvRefreshRequests,
-      csvRoster, locked, delayedRequests, sharedRoster, otherImports, keptId: String(kept.id), removedId: String(removed.id),
+      csvRoster, locked, delayedRequests, sharedRoster, otherImports, currentActions, alternateActions,
+      keptId: String(kept.id), removedId: String(removed.id),
     };
   });
+  assert.deepEqual(result.currentActions, [
+    ['🗑️', 'Sitzplan löschen', 'Sitzplan löschen', false],
+    ['👁️', 'Sitzplan anzeigen', 'Sitzplan anzeigen', true],
+    ['⚙️', 'Raum und Stunden zuordnen', 'Raum und Stunden zuordnen', false],
+  ]);
+  assert.deepEqual(result.alternateActions, [
+    ['🗑️', 'Sitzplan löschen', 'Sitzplan löschen', false],
+    ['👁️', 'Sitzplan anzeigen', 'Sitzplan anzeigen', false],
+    ['⭐', 'Als geltend festlegen', 'Als geltend festlegen', false],
+    ['⚙️', 'Raum und Stunden zuordnen', 'Raum und Stunden zuordnen', false],
+  ]);
   assert.equal(result.hiddenName, 'Lernperson A');
   assert.deepEqual(result.working, { previousSeat: '', removedSeat: '', addedSeat: true, teacherSeat: 'Lehrkraft' });
   assert.equal(result.saved.seats['1-3'], result.keptId);

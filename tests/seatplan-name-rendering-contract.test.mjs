@@ -18,7 +18,7 @@ test('seat names reserve vertical room for descenders in the grid', () => {
 
 test('the measured seat-name fit reserves more vertical room than the applied line height', () => {
   const fit = appSource.slice(
-    appSource.indexOf('function fitSeatTileText()'),
+    appSource.indexOf('function fitSeatTileText('),
     appSource.indexOf('function scheduleFitSeatTileText()')
   );
 

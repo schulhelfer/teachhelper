@@ -360,6 +360,117 @@ test('LaTeX subtasks keep the BE table and the personalized EWH in sync', { time
   assert.deepEqual(result.personalizedRows.at(-1).slice(3), ['18', '12']);
 });
 
+test('LaTeX BE distributions fill subtask maxima and reach the EWH', { timeout: 60000 }, async (t) => {
+  const evaluate = await openDomBrowser(t);
+  const result = await evaluate(async () => {
+    const { createSubtaskHarness } = await import('/tests/helpers/grades-subtask-harness.mjs');
+    const { readEwhDocx } = await import('/tests/helpers/ewh-docx.mjs');
+    const { prepareDocxTemplate } = await import('/src/shared/docx-template.js');
+    const { app, reset, content, course, students, input } = await createSubtaskHarness();
+    const base = new Uint8Array(await (await fetch('/src/modules/grades/expectation-horizon-template.docx')).arrayBuffer());
+    const originalTemplate = { name: 'Vorlage.docx', bytes: base };
+    const statuses = [];
+    const downloads = [];
+    let updateTable = true;
+    Object.assign(app, {
+      showConfirmMessage: async () => updateTable,
+      setExpectationHorizonStatus: (message, type) => statuses.push({ message, type }),
+      setExpectationHorizonFileName() {},
+      syncExpectationHorizonGenerateState() {},
+      yieldToBrowser: async () => {},
+      getCurrentExpectationHorizonTemplateBytes: async () => app.expectationHorizonTemplateFile.bytes,
+      getExpectationHorizonCourseContext: () => ({ ready: true, course, students, values: app.gradesEntryDraft }),
+      expectationHorizonIncludePercentile: false,
+      expectationHorizonIncludePercentBoundaries: false,
+      downloadBytes: (bytes) => downloads.push(bytes),
+    });
+    const importDistribution = async (distribution, taskCount) => {
+      const source = [
+        '\\begin{Aufgabe}[BE: ' + distribution + ']',
+        '\\begin{tasks}',
+        ...Array.from({ length: taskCount }, (_, index) => '\\task Teil ' + (index + 1)),
+        '\\end{tasks}',
+        '\\end{Aufgabe}',
+      ].join('\n');
+      const draftBefore = JSON.stringify(app.gradesEntryDraft);
+      const templateBefore = app.expectationHorizonTemplateFile;
+      const accepted = await app.addExpectationHorizonLatexFileToTemplate(new File([source], 'Aufgaben.tex'));
+      return {
+        accepted,
+        status: statuses.at(-1),
+        unchanged: draftBefore === JSON.stringify(app.gradesEntryDraft) && templateBefore === app.expectationHorizonTemplateFile,
+      };
+    };
+    const getParts = () => app.gradesEntryDraft.testTasks[0].subTasks;
+    const readTemplate = async () => readEwhDocx((await app.buildCurrentExpectationHorizonDialogTemplateDownload()).bytes);
+    const displayedMaxima = () => [...content.querySelectorAll('input[data-grade-test-task-field="maxBe"]')].map((node) => node.value);
+
+    reset([{ id: 'group' }], {}, originalTemplate);
+    const fullImport = await importDistribution('2+2+2+2+3+3+3+3+4+4+4=32', 11);
+    if (!fullImport.accepted) throw new Error(fullImport.status.message);
+    const fullMaxima = displayedMaxima();
+    const fullTemplate = await readTemplate();
+    input(getParts()[0].id).value = '2';
+    await app.generateExpectationHorizons();
+    if (!downloads.length) throw new Error(statuses.at(-1).message);
+    const archive = await prepareDocxTemplate(downloads[0]);
+    const personalized = await readEwhDocx(archive.entries.find((entry) => entry.name.endsWith('.docx')).data);
+
+    const studentId = students[0].id;
+    const entries = { [studentId]: { testScores: { a: 2, b: 2 } } };
+    reset([{ id: 'group', subTasks: [{ id: 'a', maxBe: 3 }, { id: 'b' }] }], entries, originalTemplate);
+    updateTable = false;
+    const ewhOnly = await importDistribution('0.5 +\n 2,5', 2);
+    const ewhOnlyMaxima = getParts().map((part) => part.maxBe);
+    const ewhOnlyTemplate = await readTemplate();
+    updateTable = true;
+    const halfImport = await importDistribution('0.5 +\n 2,5', 2);
+    const halfMaxima = displayedMaxima();
+    const halfTemplate = await readTemplate();
+    const reimport = await importDistribution('0.5 +\n 2,5', 2);
+    const preservedScores = app.gradesEntryDraft.entries[studentId].testScores;
+    const stableIds = getParts().map((part) => part.id);
+
+    reset([{ id: 'group', subTasks: [{ id: 'a' }, { id: 'b' }] }], entries, originalTemplate);
+    const wrongTotal = await importDistribution('2+3=6', 2);
+    const wrongCount = await importDistribution('2+3+4=9', 2);
+    const malformed = await importDistribution('2+=2', 2);
+    const exceedsMaximum = await importDistribution('1+3=4', 2);
+    return {
+      fullMaxima, fullTemplate, personalized, ewhOnly, ewhOnlyMaxima, ewhOnlyTemplate,
+      halfImport, halfMaxima, halfTemplate, reimport, preservedScores, stableIds,
+      wrongTotal, wrongCount, malformed, exceedsMaximum,
+    };
+  });
+  const expectedMaxima = ['2', '2', '2', '2', '3', '3', '3', '3', '4', '4', '4'];
+  assert.deepEqual(result.fullMaxima, expectedMaxima);
+  assert.deepEqual(result.fullTemplate.rows.slice(1, -1).map((row) => [row[0], row[3]]), expectedMaxima.map((maxBe, index) => [
+    '(1' + 'abcdefghijk'[index] + ')', maxBe,
+  ]));
+  assert.deepEqual(result.personalized.rows.at(-1).slice(3), ['32', '2']);
+  assert.equal(result.ewhOnly.accepted, true);
+  assert.deepEqual(result.ewhOnlyMaxima, [3, null]);
+  assert.deepEqual(result.ewhOnlyTemplate.rows.slice(1, -1).map((row) => row[3]), ['3', '']);
+  assert.equal(result.halfImport.accepted, true);
+  assert.match(result.halfImport.status.message, /1 BE1-Wert übernommen/);
+  assert.deepEqual(result.halfMaxima, ['3', '2,5']);
+  assert.deepEqual(result.halfTemplate.rows.slice(1, -1).map((row) => row[3]), ['3', '2,5']);
+  assert.equal(result.reimport.accepted, true);
+  assert.match(result.reimport.status.message, /keine Ergänzung nötig/);
+  assert.deepEqual(result.stableIds, ['a', 'b']);
+  assert.deepEqual(result.preservedScores, { a: 2, b: 2 });
+  for (const [failure, message] of [
+    [result.wrongTotal, /Aufgabe 1 ergeben 5 BE.*6 BE/],
+    [result.wrongCount, /Aufgabe 1.*Summanden \(3\).*Teilaufgaben \(2\)/],
+    [result.malformed, /Aufgabe 1 ist ungültig/],
+    [result.exceedsMaximum, /Teilaufgabe 1a.*2 BE2.*1 BE1/],
+  ]) {
+    assert.equal(failure.accepted, false);
+    assert.equal(failure.unchanged, true);
+    assert.match(failure.status.message, message);
+  }
+});
+
 test('main task follow-up and competences apply to all parts and lock the part buttons', { timeout: 60000 }, async (t) => {
   const evaluate = await openDomBrowser(t);
   const result = await evaluate(async () => {

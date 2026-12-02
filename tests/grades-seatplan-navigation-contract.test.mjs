@@ -28,7 +28,7 @@ test('opening a course without a saved plan loads its roster into the seatplan m
   const open = app.match(/\n  dispatchCourseSeatplanOpen\(courseId, lesson = null\) \{([\s\S]*?)\n  async activateGradeSeatplanTrigger\(/)?.[1] || '';
   const courseContext = await readFile(new URL('../src/app/course-context.js', import.meta.url), 'utf8');
 
-  assert.match(open, /const plan = this\.store\.getGradeSeatPlan\(courseKey\);/);
+  assert.match(open, /const plan = resolveCourseSeatPlan\(seatPlans, lessonSlotId\)\?\.plan \|\| null;/);
   assert.match(open, /const students = this\.buildCourseSeatplanStudents\(courseKey\);/);
   assert.match(open, /courseId: courseKey,[\s\S]*?students,[\s\S]*?plan,[\s\S]*?showGradeStudentPortraits: this\.shouldShowGradeStudentPortraits\(\)/);
   assert.match(

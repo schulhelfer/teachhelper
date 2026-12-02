@@ -6,6 +6,10 @@ import {
   FILE_LIMITS,
 } from '../../shared/file-guards.js';
 import { findNextCourseGradeSeat } from './grade-picker-navigation.js';
+import {
+  COURSE_SEATPLAN_ROOM_MAX_LENGTH,
+  resolveCourseSeatPlan,
+} from '../../shared/school-data/seatplan-transfer.js';
 
         (function () {
           const appShellTemplate = document.getElementById('app-shell');
@@ -55,6 +59,11 @@ import { findNextCourseGradeSeat } from './grade-picker-navigation.js';
             courseSeatplanConfirmMessage: document.getElementById('course-seatplan-confirm-message'),
             courseSeatplanConfirmCancel: document.getElementById('course-seatplan-confirm-cancel'),
             courseSeatplanConfirmAccept: document.getElementById('course-seatplan-confirm-accept'),
+            courseSeatplanSettingsDialog: document.getElementById('course-seatplan-settings-dialog'),
+            courseSeatplanSettingsForm: document.getElementById('course-seatplan-settings-form'),
+            courseSeatplanSettingsCancel: document.getElementById('course-seatplan-settings-cancel'),
+            courseSeatplanRoom: document.getElementById('course-seatplan-room'),
+            courseSeatplanSlots: document.getElementById('course-seatplan-slots'),
             exportFileNameDialog: document.getElementById('export-file-name-dialog'),
             exportFileNameDialogInput: document.getElementById('export-file-name-dialog-input'),
             exportFileNameDialogCancel: document.getElementById('export-file-name-dialog-cancel'),
@@ -86,6 +95,7 @@ import { findNextCourseGradeSeat } from './grade-picker-navigation.js';
             courseGradeEntryModeButton: document.getElementById('course-grade-entry-mode-button'),
             courseGradeEntryModeLabel: document.querySelector('.course-grade-bar-mode-label'),
             courseGradeProgress: document.getElementById('course-grade-progress'),
+            courseGradeRoom: document.getElementById('course-grade-room'),
             courseGradeOverlayReset: document.getElementById('course-grade-overlay-reset'),
             courseGradeOverlaySave: document.getElementById('course-grade-overlay-save'),
             courseGradeEntryModeDialog: document.getElementById('course-grade-entry-mode-dialog'),
@@ -104,7 +114,13 @@ import { findNextCourseGradeSeat } from './grade-picker-navigation.js';
             sidePanel: document.querySelector('.side'),
             sidebarScore: document.getElementById('sidebar-score'),
             tutorialButton: document.getElementById('tutorial-button'),
-            printPlanTitle: document.getElementById('print-plan-title'),
+            printPreviewDialog: document.getElementById('print-preview-dialog'),
+            printPreviewTitle: document.getElementById('print-preview-plan-title'),
+            printPreviewGrid: document.getElementById('print-preview-grid'),
+            printPreviewConfirm: document.getElementById('print-preview-confirm'),
+            printOutput: document.getElementById('seatplan-print-output'),
+            printOutputTitle: document.getElementById('print-output-title'),
+            printOutputGrid: document.getElementById('print-output-grid'),
             patternPi: document.getElementById('pattern-pi'),
             patternE: document.getElementById('pattern-e'),
             patternBars3: document.getElementById('pattern-bars-3'),
@@ -902,6 +918,10 @@ import { findNextCourseGradeSeat } from './grade-picker-navigation.js';
                 || Boolean(state.pendingCourseGradeSaveRequestId)
                 || Boolean(state.pendingCourseGradeConfigRequestId);
             }
+            const room = state.courseSeatPlans.find(plan => plan.id === state.selectedCourseSeatPlanId)?.room || '';
+            els.courseGradeRoom.hidden = !visible || !room;
+            els.courseGradeRoom.textContent = room ? `Raum ${room}` : '';
+            els.courseGradeRoom.title = els.courseGradeRoom.textContent;
             if (els.courseGradeProgress) {
               const { done, total } = getCourseGradeProgress();
               els.courseGradeProgress.hidden = !visible || total <= 0;
@@ -923,8 +943,8 @@ import { findNextCourseGradeSeat } from './grade-picker-navigation.js';
             }
           }
 
-          function getCurrentCourseSeatPlan() {
-            return state.courseSeatPlans.find(plan => plan.isCurrent) || null;
+          function getCourseSeatPlanForLesson() {
+            return resolveCourseSeatPlan(state.courseSeatPlans, state.courseContext?.lessonSlotId);
           }
 
           function confirmCourseSeatplanAction(message) {
@@ -959,22 +979,87 @@ import { findNextCourseGradeSeat } from './grade-picker-navigation.js';
 
           async function selectSavedCourseSeatPlan(planId) {
             const courseContext = state.courseContext;
-            const selected = state.courseSeatPlans.find(plan => plan.id === planId);
-            if (!selected || state.pendingCourseSaveRequestId) return false;
+            if (!courseContext || state.pendingCourseSaveRequestId) return false;
             if (state.selectedCourseSeatPlanId === planId) return true;
             if (hasUnsavedCourseSeatplanChanges() && !await confirmCourseSeatplanAction('Ungespeicherte Änderungen am Sitzplan verwerfen?')) return false;
             if (hasCourseGradeUnsavedChanges() && !await confirmCourseSeatplanAction('Ungespeicherte Noteneingaben verwerfen?')) return false;
-            if (state.courseContext !== courseContext || !state.courseSeatPlans.some(plan => plan.id === planId)) return false;
+            const selected = state.courseSeatPlans.find(plan => plan.id === planId);
+            if (state.courseContext !== courseContext || (planId && !selected)) return false;
             if (isCourseGradeMode()) {
               resetCourseGradeMode();
               requestShellChromeCollapsed(false);
             }
-            applyCoursePlanData(selected.plan, state.courseContext.students);
+            applyCoursePlanData(selected?.plan || null, state.courseContext.students);
             state.selectedCourseSeatPlanId = planId;
             setCourseSeatplanBaseline();
             markPlanSavedAction();
             updateCourseSeatplanUi();
             return true;
+          }
+
+          function formatSavedCourseSeatPlanDate(plan) {
+            const date = new Date(plan.createdAt || plan.updatedAt);
+            return Number.isNaN(date.getTime())
+              ? 'Gespeicherter Sitzplan'
+              : new Intl.DateTimeFormat('de-DE', { dateStyle: 'short', timeStyle: 'short' }).format(date);
+          }
+
+          function formatCourseSeatPlanSlot(slot) {
+            const day = ['Mo.', 'Di.', 'Mi.', 'Do.', 'Fr.', 'Sa.', 'So.'][slot.dayOfWeek - 1] || '';
+            const startHour = Number(slot.startHour);
+            const endHour = startHour + Number(slot.duration) - 1;
+            const hours = endHour > startHour ? `${startHour}.–${endHour}. Stunde` : `${startHour}. Stunde`;
+            const dateFormat = new Intl.DateTimeFormat('de-DE', { dateStyle: 'short', timeZone: 'UTC' });
+            const formatDate = date => {
+              const parsed = new Date(date);
+              return Number.isNaN(parsed.getTime()) ? date : dateFormat.format(parsed);
+            };
+            const { startDate, endDate, weekParity } = slot;
+            if (startDate && startDate === endDate) {
+              return `${day} ${hours} · ${formatDate(startDate)}`;
+            }
+            const rhythm = ['', 'ungerade Wochen', 'gerade Wochen'][weekParity] || 'jede Woche';
+            const dates = [
+              startDate ? `ab ${formatDate(startDate)}` : '',
+              endDate ? `bis ${formatDate(endDate)}` : '',
+            ].filter(Boolean).join(' ');
+            return [`${day} ${hours}`, rhythm, dates].filter(Boolean).join(' · ');
+          }
+
+          function openCourseSeatPlanSettings(plan) {
+            const { courseSlots } = state.courseContext;
+            const dialog = els.courseSeatplanSettingsDialog;
+            if (dialog.open) return;
+            dialog.dataset.planId = plan.id;
+            els.courseSeatplanRoom.value = plan.room || '';
+            els.courseSeatplanSlots.replaceChildren();
+            if (!courseSlots.length) {
+              els.courseSeatplanSlots.textContent = 'Für diesen Kurs sind keine Stundenplanblöcke vorhanden.';
+            }
+            const assignedPlans = new Map(state.courseSeatPlans.flatMap(item =>
+              (item.slotIds || []).map(slotId => [slotId, item])));
+            for (const slot of courseSlots) {
+              const label = document.createElement('label');
+              label.className = 'course-seatplan-slot-option';
+              const input = document.createElement('input');
+              input.type = 'checkbox';
+              input.name = 'slotId';
+              input.value = String(slot.id);
+              const assignedPlan = assignedPlans.get(slot.id);
+              input.checked = assignedPlan?.id === plan.id;
+              const text = document.createElement('span');
+              text.textContent = formatCourseSeatPlanSlot(slot);
+              if (assignedPlan && !input.checked) {
+                const assignment = document.createElement('small');
+                assignment.textContent = assignedPlan.room
+                  ? `Bisher Raum ${assignedPlan.room} · ${formatSavedCourseSeatPlanDate(assignedPlan)}`
+                  : `Bisher ${formatSavedCourseSeatPlanDate(assignedPlan)}`;
+                text.append(assignment);
+              }
+              label.append(input, text);
+              els.courseSeatplanSlots.append(label);
+            }
+            dialog.showModal();
           }
 
           function renderCourseSeatPlans() {
@@ -994,33 +1079,35 @@ import { findNextCourseGradeSeat } from './grade-picker-navigation.js';
               row.classList.toggle('is-current', plan.isCurrent);
               row.classList.toggle('is-selected', plan.id === state.selectedCourseSeatPlanId);
               const label = document.createElement('span');
-              const date = new Date(plan.createdAt || plan.updatedAt);
-              const dateLabel = Number.isNaN(date.getTime())
-                ? 'Gespeicherter Sitzplan'
-                : new Intl.DateTimeFormat('de-DE', { dateStyle: 'short', timeStyle: 'short' }).format(date);
-              label.textContent = `${dateLabel}${plan.isCurrent ? ' · Aktuell' : ''}${plan.id === state.selectedCourseSeatPlanId ? ' · Angezeigt' : ''}`;
+              const dateLabel = formatSavedCourseSeatPlanDate(plan);
+              const roomLabel = plan.room ? `Raum ${plan.room} · ` : '';
+              label.textContent = `${roomLabel}${dateLabel}${plan.isCurrent ? ' · Standard' : ''}${plan.id === state.selectedCourseSeatPlanId ? ' · Angezeigt' : ''}`;
               const actions = document.createElement('div');
               actions.className = 'course-seatplan-item-actions';
-              const show = document.createElement('button');
-              show.type = 'button';
-              show.textContent = 'Anzeigen';
-              show.disabled = plan.id === state.selectedCourseSeatPlanId || Boolean(state.pendingCourseSaveRequestId);
-              show.addEventListener('click', () => { void selectSavedCourseSeatPlan(plan.id); });
-              actions.append(show);
+              const appendAction = (emoji, name, onClick, disabled = false) => {
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'app-action-icon';
+                button.textContent = emoji;
+                button.setAttribute('aria-label', name);
+                button.title = name;
+                button.disabled = disabled || Boolean(state.pendingCourseSaveRequestId);
+                button.addEventListener('click', onClick);
+                actions.append(button);
+              };
+              appendAction('🗑️', 'Sitzplan löschen', () => {
+                void confirmAndRequestCourseSeatplanAction('delete', plan.id, dateLabel);
+              });
+              appendAction('👁️', 'Sitzplan anzeigen', () => {
+                void selectSavedCourseSeatPlan(plan.id);
+              }, plan.id === state.selectedCourseSeatPlanId);
               if (!plan.isCurrent) {
-                const activate = document.createElement('button');
-                activate.type = 'button';
-                activate.textContent = 'Als aktuell festlegen';
-                activate.disabled = Boolean(state.pendingCourseSaveRequestId);
-                activate.addEventListener('click', () => { void confirmAndRequestCourseSeatplanAction('activate', plan.id); });
-                actions.append(activate);
+                appendAction('⭐', 'Als geltend festlegen', () => {
+                  void confirmAndRequestCourseSeatplanAction('activate', plan.id);
+                });
               }
-              const remove = document.createElement('button');
-              remove.type = 'button';
-              remove.textContent = 'Löschen';
-              remove.disabled = Boolean(state.pendingCourseSaveRequestId);
-              remove.addEventListener('click', () => { void confirmAndRequestCourseSeatplanAction('delete', plan.id, dateLabel); });
-              actions.append(remove);
+              appendAction('⚙️', 'Raum und Stunden zuordnen', () => openCourseSeatPlanSettings(plan),
+                isCourseGradeMode() || Boolean(state.pendingCourseGradeConfigRequestId));
               row.append(label, actions);
               els.courseSeatplansList.append(row);
             });
@@ -1617,6 +1704,7 @@ import { findNextCourseGradeSeat } from './grade-picker-navigation.js';
               showGradeStudentPortraits: detail.showGradeStudentPortraits === true,
               plan: detail.plan && typeof detail.plan === 'object' ? detail.plan : null,
               seatPlans: Array.isArray(detail.seatPlans) ? detail.seatPlans : [],
+              courseSlots: Array.isArray(detail.courseSlots) ? detail.courseSlots : [],
               contextToken: normalizeCourseGradeToken(detail.contextToken),
               rosterToken: normalizeCourseGradeToken(detail.rosterToken),
               requestedAt: new Date().toISOString(),
@@ -1751,6 +1839,7 @@ import { findNextCourseGradeSeat } from './grade-picker-navigation.js';
               contextToken,
               rosterToken: normalizeCourseGradeToken(detail.rosterToken),
               gradeAssessment: detail.gradeAssessment || null,
+              courseSlots: Array.isArray(detail.courseSlots) ? detail.courseSlots : state.courseContext.courseSlots,
             });
             if (gradeRosterSelectedCourseId === state.courseContext.courseId) gradeRosterSelectedCourseName = courseName;
             state.csvName = courseName;
@@ -1834,10 +1923,13 @@ import { findNextCourseGradeSeat } from './grade-picker-navigation.js';
             preserveCourseGradeModeOnSeatplanActivation = false;
             const contextToken = normalizeCourseGradeToken(detail.contextToken || gradeConfig?.contextToken);
             const rosterToken = normalizeCourseGradeToken(detail.rosterToken || gradeConfig?.rosterToken);
+            if (els.courseSeatplanSettingsDialog.open) els.courseSeatplanSettingsDialog.close();
             state.courseContext = {
               courseId,
               lessonId: Number(detail.lessonId || 0),
+              lessonSlotId: Number(detail.lessonSlotId || 0),
               lessonDate: String(detail.lessonDate || ''),
+              courseSlots: Array.isArray(detail.courseSlots) ? detail.courseSlots : [],
               courseName: String(detail.courseName || 'Kurs'),
               students: cloneStudentsForSync(detail.students),
               gradeAssessment: detail.gradeAssessment && typeof detail.gradeAssessment === 'object' ? { ...detail.gradeAssessment } : null,
@@ -1846,7 +1938,7 @@ import { findNextCourseGradeSeat } from './grade-picker-navigation.js';
               loadedAt: String(detail.requestedAt || new Date().toISOString()),
             };
             state.courseSeatPlans = Array.isArray(detail.seatPlans) ? detail.seatPlans : [];
-            state.selectedCourseSeatPlanId = getCurrentCourseSeatPlan()?.id || '';
+            state.selectedCourseSeatPlanId = getCourseSeatPlanForLesson()?.id || '';
             state.showGradeStudentPortraits = detail.showGradeStudentPortraits === true;
             state.csvName = state.courseContext.courseName;
             state.pendingCourseSwitchCourseId = 0;
@@ -1935,7 +2027,7 @@ import { findNextCourseGradeSeat } from './grade-picker-navigation.js';
             requestCourseSeatplanSave(action, planId);
           }
 
-          function requestCourseSeatplanSave(action = 'create', planId = '') {
+          function requestCourseSeatplanSave(action = 'create', planId = '', settings = null) {
             if (!isCourseSeatplanMode()) {
               return false;
             }
@@ -1968,6 +2060,7 @@ import { findNextCourseGradeSeat } from './grade-picker-navigation.js';
                 action,
                 planId,
                 plan,
+                ...(settings ? { settings } : {}),
               }
             }), PARENT_MESSAGE_TARGET);
             return true;
@@ -2123,7 +2216,7 @@ import { findNextCourseGradeSeat } from './grade-picker-navigation.js';
             if (detail.ok) {
               showMessage(detail.message || 'Sitzplan im Notenmodul gespeichert.', 'success', { presentation: 'toast' });
               state.courseSeatPlans = Array.isArray(detail.seatPlans) ? detail.seatPlans : state.courseSeatPlans;
-              if (isCourseGradeMode()) {
+              if (pending.action !== 'settings' && isCourseGradeMode()) {
                 resetCourseGradeMode();
                 requestShellChromeCollapsed(false);
               }
@@ -2132,7 +2225,7 @@ import { findNextCourseGradeSeat } from './grade-picker-navigation.js';
                 state.courseSeatplanBaseline = pending.snapshotKey;
                 if (!hasUnsavedCourseSeatplanChanges()) markPlanSavedAction();
               } else if (pending.action === 'delete' && pending.planId === state.selectedCourseSeatPlanId) {
-                const replacement = getCurrentCourseSeatPlan() || state.courseSeatPlans[0] || null;
+                const replacement = getCourseSeatPlanForLesson() || state.courseSeatPlans[0] || null;
                 state.selectedCourseSeatPlanId = replacement?.id || '';
                 applyCoursePlanData(replacement?.plan || null, state.courseContext.students);
                 setCourseSeatplanBaseline();
@@ -2462,13 +2555,6 @@ import { findNextCourseGradeSeat } from './grade-picker-navigation.js';
 
           function requestCourseGradeConfig(studentId = '', options = {}) {
             if (!isCourseSeatplanMode() || !Number(state.courseContext?.lessonId || 0)) return;
-            const currentPlan = getCurrentCourseSeatPlan();
-            if (currentPlan && currentPlan.id !== state.selectedCourseSeatPlanId) {
-              void selectSavedCourseSeatPlan(currentPlan.id).then(selected => {
-                if (selected) requestCourseGradeConfig(studentId, options);
-              });
-              return;
-            }
             const courseId = Number(state.courseContext?.courseId || 0);
             const contextToken = normalizeCourseGradeToken(state.courseContext?.contextToken);
             if (!courseId || !contextToken) {
@@ -2660,7 +2746,7 @@ import { findNextCourseGradeSeat } from './grade-picker-navigation.js';
             return true;
           }
 
-          function handleCourseGradeConfigResult(detail) {
+          async function handleCourseGradeConfigResult(detail) {
             if (!detail || typeof detail !== 'object') return;
             const requestId = String(detail.requestId || '');
             const courseId = Number(detail.courseId || 0);
@@ -2709,6 +2795,23 @@ import { findNextCourseGradeSeat } from './grade-picker-navigation.js';
               state.courseGradeConfig = null;
               showMessage('Die Notenkonfiguration ist veraltet oder unvollständig. Bitte erneut öffnen.', 'error');
               return;
+            }
+            const courseContext = state.courseContext;
+            if (Array.isArray(detail.seatPlans)) {
+              const studentId = state.pendingCourseGradeStudentId;
+              state.courseSeatPlans = detail.seatPlans;
+              courseContext.lessonSlotId = Number(detail.lessonSlotId || 0);
+              const planId = getCourseSeatPlanForLesson()?.id || '';
+              if (planId !== state.selectedCourseSeatPlanId) {
+                const selected = await selectSavedCourseSeatPlan(planId);
+                if (state.courseContext !== courseContext || state.pendingCourseGradeConfigRequest) return;
+                if (!selected) {
+                  state.pendingCourseGradeStudentId = '';
+                  updateCourseSeatplanUi();
+                  return;
+                }
+                state.pendingCourseGradeStudentId = studentId;
+              }
             }
             state.courseContext.contextToken = contextToken;
             state.courseContext.rosterToken = rosterToken;
@@ -4054,7 +4157,7 @@ import { findNextCourseGradeSeat } from './grade-picker-navigation.js';
             }
             if (data.type === GRADES_COURSE_GRADE_CONFIG_RESULT_EVENT) {
               const detail = data.detail && typeof data.detail === 'object' ? data.detail : null;
-              handleCourseGradeConfigResult(detail);
+              void handleCourseGradeConfigResult(detail);
               refreshOutdatedCourseRoster();
               return;
             }
@@ -4168,6 +4271,17 @@ import { findNextCourseGradeSeat } from './grade-picker-navigation.js';
               wrapper.appendChild(line);
             });
             return wrapper;
+          }
+          function appendTeacherSeatContent(content) {
+            content.classList.add('teacher');
+            const icon = document.createElement('span');
+            icon.className = 'teacher-emoji';
+            icon.setAttribute('aria-hidden', 'true');
+            icon.textContent = '👑';
+            const label = document.createElement('span');
+            label.className = 'teacher-label';
+            label.textContent = 'Lehrkraft';
+            content.append(icon, label);
           }
           function formatStudentLabel(student) {
             if (!student) return '';
@@ -5001,107 +5115,101 @@ import { findNextCourseGradeSeat } from './grade-picker-navigation.js';
             markPlanSavedAction();
           }
 
+          function createSeatPlanPrintGrid() {
+            const grid = document.createElement('div');
+            grid.className = 'grid seatplan-print-grid';
+            grid.classList.toggle('perspective-flipped', state.perspectiveFlipped);
+            grid.setAttribute('aria-label', 'Sitzraster');
+            grid.style.gridTemplateColumns = `repeat(${state.gridCols}, var(--seat-min-width))`;
+            grid.style.gridTemplateRows = `repeat(${state.gridRows}, var(--seat-min-height))`;
+            const students = new Map(state.students.filter(Boolean).map(student => [student.id, student]));
+            for (let row = 1; row <= state.gridRows; row += 1) {
+              for (let column = 1; column <= state.gridCols; column += 1) {
+                const id = seatId(row, column);
+                const seat = document.createElement('div');
+                seat.className = 'seat';
+                seat.dataset.seat = id;
+                seat.classList.toggle('active', state.activeSeats.has(id));
+                const occupant = state.seats[id];
+                const student = students.get(occupant);
+                if (occupant === 'TEACHER' || student) {
+                  const name = document.createElement('div');
+                  name.className = 'name';
+                  const content = document.createElement('div');
+                  content.className = 'seat-content';
+                  if (occupant === 'TEACHER') {
+                    seat.classList.add('teacher-seat');
+                    appendTeacherSeatContent(content);
+                  } else {
+                    content.append(createSeatNameLines(student));
+                  }
+                  name.append(content);
+                  seat.append(name);
+                }
+                grid.append(seat);
+              }
+            }
+            for (const key of state.mergedPairs) {
+              const table = getMergedTableDescriptor(key.split('|')[0]);
+              if (!table) continue;
+              const first = getSeatCoordinates(table.anchorId);
+              const last = getSeatCoordinates(table.partnerId);
+              const underlay = document.createElement('div');
+              underlay.className = 'merge-underlay';
+              underlay.setAttribute('aria-hidden', 'true');
+              underlay.style.gridArea = `${first.row} / ${first.column} / ${last.row + 1} / ${last.column + 1}`;
+              grid.append(underlay);
+            }
+            return grid;
+          }
+
+          function openSeatPlanPrintPreview() {
+            if (els.printPreviewDialog.open) return;
+            const grid = createSeatPlanPrintGrid();
+            els.printPreviewTitle.textContent = getSuggestedPlanFileName();
+            els.printPreviewGrid.replaceChildren(grid);
+            els.printPreviewDialog.showModal();
+            fitSeatTileText(grid);
+            els.printPreviewDialog.querySelector('.seatplan-print-scroll').scrollTo(0, 0);
+          }
+
+          function prepareSeatPlanPrint() {
+            const preview = els.printPreviewGrid.firstElementChild;
+            const grid = preview ? preview.cloneNode(true) : createSeatPlanPrintGrid();
+            const fit = els.printOutputGrid;
+            const scaleContainer = fit.firstElementChild;
+            els.printOutputTitle.textContent = preview ? els.printPreviewTitle.textContent : getSuggestedPlanFileName();
+            scaleContainer.replaceChildren(grid);
+            els.printOutput.hidden = false;
+            if (!preview) fitSeatTileText(grid);
+
+            const width = grid.offsetWidth;
+            const height = grid.offsetHeight;
+            const availableHeight = els.printOutput.clientHeight - fit.offsetTop;
+            const scale = Math.min(1, els.printOutput.clientWidth / width, availableHeight / height);
+            scaleContainer.style.setProperty('--seatplan-print-scale', String(scale));
+            fit.style.width = `${width * scale}px`;
+            fit.style.height = `${height * scale}px`;
+          }
+
+          function clearSeatPlanPrint() {
+            els.printOutput.hidden = true;
+            els.printOutputTitle.textContent = '';
+            els.printOutputGrid.firstElementChild.replaceChildren();
+          }
+
           function printSeatPlan() {
-            if (typeof window === 'undefined' || typeof window.print !== 'function') {
+            if (typeof window.print !== 'function') {
               showMessage('Drucken wird vom Browser nicht unterstützt.', 'warn', { presentation: 'toast' });
               return;
             }
-            if (els.printPlanTitle) {
-              els.printPlanTitle.textContent = getSuggestedPlanFileName();
+            try {
+              prepareSeatPlanPrint();
+              window.print();
+            } catch {
+              clearSeatPlanPrint();
+              showMessage('Der Druckdialog konnte nicht geöffnet werden.', 'warn', { presentation: 'toast' });
             }
-            applyPrintScale();
-            requestAnimationFrame(() => {
-              try {
-                window.print();
-              } finally {
-                resetPrintScale();
-              }
-            });
-          }
-
-          let printScaleApplied = false;
-          function measurePrintTitleBlockHeight(maxWidth) {
-            if (!els.printPlanTitle) return 0;
-            const titleEl = els.printPlanTitle;
-            const prev = {
-              display: titleEl.style.display,
-              position: titleEl.style.position,
-              left: titleEl.style.left,
-              top: titleEl.style.top,
-              visibility: titleEl.style.visibility,
-              pointerEvents: titleEl.style.pointerEvents,
-              width: titleEl.style.width,
-              maxWidth: titleEl.style.maxWidth,
-            };
-            const width = Math.max(120, Math.floor(maxWidth || 120));
-            titleEl.style.display = 'block';
-            titleEl.style.position = 'fixed';
-            titleEl.style.left = '0';
-            titleEl.style.top = '0';
-            titleEl.style.visibility = 'hidden';
-            titleEl.style.pointerEvents = 'none';
-            titleEl.style.width = `${width}px`;
-            titleEl.style.maxWidth = `${width}px`;
-            const rect = titleEl.getBoundingClientRect();
-            const style = getComputedStyle(titleEl);
-            const marginTop = parseFloat(style.marginTop) || 0;
-            const marginBottom = parseFloat(style.marginBottom) || 0;
-            titleEl.style.display = prev.display;
-            titleEl.style.position = prev.position;
-            titleEl.style.left = prev.left;
-            titleEl.style.top = prev.top;
-            titleEl.style.visibility = prev.visibility;
-            titleEl.style.pointerEvents = prev.pointerEvents;
-            titleEl.style.width = prev.width;
-            titleEl.style.maxWidth = prev.maxWidth;
-            return Math.max(0, rect.height + marginTop + marginBottom);
-          }
-
-          function applyPrintScale() {
-            const target = els.grid || els.gridWrap;
-            if (!target) return;
-            const rect = target.getBoundingClientRect();
-            const marginMm = 8;
-            const mmPerIn = 25.4;
-            const marginIn = marginMm / mmPerIn;
-            const a4Landscape = { widthIn: 297 / mmPerIn, heightIn: 210 / mmPerIn };
-            const letterLandscape = { widthIn: 11, heightIn: 8.5 };
-            const printableWidthIn = Math.min(
-              a4Landscape.widthIn - 2 * marginIn,
-              letterLandscape.widthIn - 2 * marginIn
-            );
-            const printableHeightIn = Math.min(
-              a4Landscape.heightIn - 2 * marginIn,
-              letterLandscape.heightIn - 2 * marginIn
-            );
-            const pxPerIn = 96;
-            const pageWidthPx = printableWidthIn * pxPerIn;
-            const pageHeightPx = printableHeightIn * pxPerIn;
-            const roundingReservePx = 6;
-            const maxWidth = Math.max(1, pageWidthPx - roundingReservePx);
-            const titleBlockHeight = measurePrintTitleBlockHeight(maxWidth);
-            const maxHeight = Math.max(1, pageHeightPx - roundingReservePx - titleBlockHeight);
-            if (!rect.width || !rect.height) {
-              document.documentElement.style.setProperty('--print-scale', '1');
-              printScaleApplied = true;
-              return;
-            }
-            const rawScale = Math.min(1, maxWidth / rect.width, maxHeight / rect.height);
-            const precisionReserve = rawScale < 1 ? 0.002 : 0;
-            const scale = Math.max(0.05, rawScale - precisionReserve);
-            document.documentElement.style.setProperty('--print-scale', scale.toFixed(3));
-            printScaleApplied = true;
-          }
-
-          function resetPrintScale() {
-            if (!printScaleApplied) return;
-            document.documentElement.style.setProperty('--print-scale', '1');
-            printScaleApplied = false;
-          }
-
-          if (typeof window !== 'undefined') {
-            window.addEventListener('beforeprint', applyPrintScale);
-            window.addEventListener('afterprint', resetPrintScale);
           }
 
           function applyPlanData(data) {
@@ -6137,9 +6245,9 @@ import { findNextCourseGradeSeat } from './grade-picker-navigation.js';
             scheduleCourseGradePickerPosition();
           }
 
-          function fitSeatTileText() {
-            if (!els.grid || typeof getComputedStyle !== 'function') return;
-            const contents = [...els.grid.querySelectorAll('.seat .seat-content:not(.teacher)')];
+          function fitSeatTileText(grid = els.grid) {
+            if (!grid || typeof getComputedStyle !== 'function') return;
+            const contents = [...grid.querySelectorAll('.seat .seat-content:not(.teacher)')];
             contents.forEach(content => {
               const nameBlock = content.querySelector('.seat-name-lines');
               content.style.fontSize = '';
@@ -7773,11 +7881,7 @@ import { findNextCourseGradeSeat } from './grade-picker-navigation.js';
               content.dataset.fromSeat = id;
               if (sid === 'TEACHER') {
                 seat.classList.add('teacher-seat');
-                content.classList.add('teacher');
-                content.innerHTML = `
-            <span class="teacher-emoji" aria-hidden="true">👑</span>
-            <span class="teacher-label">Lehrkraft</span>
-          `;
+                  appendTeacherSeatContent(content);
                 content.setAttribute('draggable', 'true');
                 nameEl.appendChild(content);
                 addDragHandlers(content);
@@ -9725,6 +9829,15 @@ import { findNextCourseGradeSeat } from './grade-picker-navigation.js';
 
 
           els.exportPlan.addEventListener('click', () => handleSeatplanSaveClick());
+          els.courseSeatplanRoom.maxLength = COURSE_SEATPLAN_ROOM_MAX_LENGTH;
+          els.courseSeatplanSettingsCancel.addEventListener('click', () => els.courseSeatplanSettingsDialog.close());
+          els.courseSeatplanSettingsForm.addEventListener('submit', event => {
+            event.preventDefault();
+            const dialog = els.courseSeatplanSettingsDialog;
+            const room = els.courseSeatplanRoom.value;
+            const slotIds = new FormData(els.courseSeatplanSettingsForm).getAll('slotId').map(Number);
+            if (requestCourseSeatplanSave('settings', dialog.dataset.planId, { room, slotIds })) dialog.close();
+          });
           els.courseGradeCompleteSave?.addEventListener('click', () => {
             void requestCourseGradeSave();
           });
@@ -9760,7 +9873,18 @@ import { findNextCourseGradeSeat } from './grade-picker-navigation.js';
           els.importPlan.addEventListener('click', () => {
             els.importPlanFile?.click();
           });
-          els.printPlan?.addEventListener('click', () => printSeatPlan());
+          els.printPlan.addEventListener('click', openSeatPlanPrintPreview);
+          els.printPreviewConfirm.addEventListener('click', printSeatPlan);
+          els.printPreviewDialog.addEventListener('close', () => {
+            if (els.printPreviewDialog.open) return;
+            els.printPreviewGrid.replaceChildren();
+            els.printPreviewTitle.textContent = '';
+            els.printPlan.focus({ preventScroll: true });
+          });
+          window.addEventListener('beforeprint', () => {
+            if (els.printOutput.hidden) prepareSeatPlanPrint();
+          });
+          window.addEventListener('afterprint', clearSeatPlanPrint);
           els.importPlanFile.addEventListener('change', async (e) => {
             const file = e.target.files && e.target.files[0];
             if (!file) return;

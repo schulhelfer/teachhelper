@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { WorkspaceStore } from '../src/modules/workspace/store.js';
+import { resolveCourseSeatPlan } from '../src/shared/school-data/seatplan-transfer.js';
 
 function createStore() {
   const store = new WorkspaceStore();
@@ -18,7 +19,48 @@ test('legacy course seatplan becomes the current plan', () => {
   assert.equal(plans.length, 1);
   assert.ok(plans[0].id);
   assert.equal(plans[0].isCurrent, true);
+  assert.equal(plans[0].room, '');
+  assert.deepEqual(plans[0].slotIds, []);
   assert.deepEqual(store.getGradeSeatPlan(7), { activeSeats: ['a1'] });
+});
+
+test('room settings round-trip, and reassigning a timetable block is exclusive within the course', () => {
+  const store = createStore();
+  const yearId = store.getActiveSchoolYear().id;
+  const courseId = store.createCourse(yearId, 'Testkurs');
+  const otherCourseId = store.createCourse(yearId, 'Weitere Lerngruppe');
+  const monday = store.createSlot(courseId, 1, 1, 2, null, null, 1);
+  const thursday = store.createSlot(courseId, 4, 3, 1, null, null, 2);
+  const foreign = store.createSlot(otherCourseId, 2, 1, 1);
+  const standard = store.createGradeSeatPlan(courseId, { activeSeats: ['1-1'] });
+  const alternate = store.createGradeSeatPlan(courseId, { activeSeats: ['1-2'] });
+  const resolve = slotId => resolveCourseSeatPlan(store.listGradeSeatPlans(courseId), slotId);
+
+  store.updateGradeSeatPlanSettings(courseId, alternate.id, { room: '  B12  ', slotIds: [monday, thursday, monday] });
+  store.replaceGradeVaultState(store.exportGradeVaultStateSnapshot());
+  assert.equal(resolve(monday).room, 'B12');
+  assert.deepEqual(resolve(monday).slotIds, [monday, thursday]);
+  assert.equal(resolve(thursday).id, alternate.id);
+  assert.equal(resolve(foreign).id, standard.id);
+  assert.throws(() => store.updateGradeSeatPlanSettings(courseId, standard.id, {
+    room: 'R04', slotIds: [monday, foreign],
+  }), /gehört nicht mehr zum Kurs/);
+  assert.equal(resolve(monday).id, alternate.id);
+
+  store.updateGradeSeatPlanSettings(courseId, standard.id, { room: 'R04', slotIds: [monday] });
+  assert.equal(resolve(monday).id, standard.id);
+  assert.deepEqual(resolve(thursday).slotIds, [thursday]);
+  store.updateGradeSeatPlanSettings(courseId, standard.id, { room: '', slotIds: [] });
+  assert.equal(resolve(monday).room, '');
+  assert.deepEqual(resolve(monday).slotIds, []);
+  store.deleteSlot(thursday);
+  assert.throws(() => store.updateGradeSeatPlanSettings(courseId, alternate.id, {
+    room: 'B12', slotIds: [thursday],
+  }), /gehört nicht mehr zum Kurs/);
+  store.updateGradeSeatPlanSettings(courseId, alternate.id, { room: 'B12', slotIds: [monday] });
+  assert.equal(resolve(monday).id, alternate.id);
+  store.deleteGradeSeatPlan(courseId, alternate.id);
+  assert.equal(resolve(monday).id, standard.id);
 });
 
 test('creating, activating and deleting plans keeps exactly one current plan', () => {

@@ -32,7 +32,8 @@ test('die Leiste folgt dem Theme und wird nicht mitgedruckt', () => {
     seatplanCss,
     /\.course-grade-bar \{[^}]*border: 1px solid var\(--module-surface-border\);\s+background: var\(--module-surface-strong\);\s+box-shadow: var\(--module-surface-shadow\);/,
   );
-  assert.match(seatplanCss, /#sidebar-score,\s+#course-grade-overlay,[\s\S]*?display: none !important;/);
+  assert.match(seatplanHtml, /id="app"[\s\S]*?id="course-grade-overlay"[\s\S]*?id="seatplan-print-output"/);
+  assert.match(seatplanCss, /@media print \{[\s\S]*?body > :not\(\.seatplan-print-output\),[\s\S]*?display: none !important;/);
 });
 
 test('der Speichern-Button liegt in der Leiste statt darauf', () => {

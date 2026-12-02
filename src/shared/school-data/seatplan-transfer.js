@@ -1,4 +1,18 @@
 const TEACHER_SEAT_VALUE = "TEACHER";
+export const COURSE_SEATPLAN_ROOM_MAX_LENGTH = 24;
+
+export function normalizeCourseSeatPlanRoom(value) {
+  return typeof value === "string"
+    ? value.trim().replace(/\s+/g, " ").slice(0, COURSE_SEATPLAN_ROOM_MAX_LENGTH).trimEnd()
+    : "";
+}
+
+export function resolveCourseSeatPlan(seatPlans, slotId = 0) {
+  const plans = Array.isArray(seatPlans) ? seatPlans : [];
+  return (slotId > 0 && plans.find(plan => plan.slotIds?.includes(slotId)))
+    || plans.find(plan => plan.isCurrent)
+    || null;
+}
 
 function normalizeNamePart(value) {
   return String(value || "").trim().replace(/\s+/g, " ");
