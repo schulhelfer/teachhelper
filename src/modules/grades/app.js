@@ -21070,9 +21070,8 @@ class GradesApp {
     return minutes === null ? "—" : `${minutes} Minuten`;
   }
 
-  buildCompetenceExpectationsRichText(items = [], tasks = []) {
+  buildCompetenceExpectationsRichText(items = []) {
     const runs = [];
-    const leaves = getGradeTestScoringTasks(tasks);
     (Array.isArray(items) ? items : []).forEach((item) => {
       const topic = String(item?.topic || "").trim();
       if (topic) {
@@ -21090,11 +21089,8 @@ class GradesApp {
             : competence
         ).trim();
         if (text) {
-          const taskLabels = leaves.filter((task) => task.competenceExpectationIds.includes(competence?.id))
-            .map((task) => task.label);
-          const taskList = this.formatExpectationHorizonTaskNumberList(taskLabels);
           runs.push({
-            text: taskList ? `${text} (${taskList})` : text,
+            text,
             list: "hyphenBullet",
             listLevel: topic ? 1 : 0
           });
@@ -21126,7 +21122,7 @@ class GradesApp {
       "<<Datum>>": formatLongDateLabel(new Date()) || "—",
       "<<Zeit>> min": duration,
       "<<Zeit>>": duration,
-      "<<Kompetenzen>>": this.buildCompetenceExpectationsRichText(items, values.testTasks)
+      "<<Kompetenzen>>": this.buildCompetenceExpectationsRichText(items)
     };
   }
 

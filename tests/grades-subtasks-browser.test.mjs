@@ -574,7 +574,7 @@ test('DOCX, competence and table exports use subtask labels and count points onc
   assert.deepEqual(result.rows[2].slice(1), ['Erwartung B', 'II', '5', '4']);
   assert.deepEqual(result.rows.at(-1).slice(3), ['10', '6']);
   assert.match(result.replacements['<<Kommentar>>'], /Aufgabe 1a/);
-  assert.match(result.competence.runs[0].text, /Erwartung A \(Aufgabe 1a\)/);
+  assert.equal(result.competence.runs[0].text, 'Erwartung A');
   assert.match(result.printHeaders[3], /^A1a/);
   assert.match(result.printHeaders[4], /^A1b/);
   assert.match(result.printHeaders[5], /^A2/);
