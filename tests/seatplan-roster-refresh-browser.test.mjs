@@ -82,11 +82,13 @@ test('saving the grades roster updates the linked seatplan without replacing its
     const unseated = () => seatplan.querySelector('#unseated').textContent;
     const openCourse = (id) => operations.withTemporaryGradeCourse(id, () => grades.dispatchCourseSeatplanOpen(id));
     const view = seatplanFrame.contentWindow;
-    function nextRosterRefresh() {
+    function nextRosterRefresh(matchesRequest) {
       return new Promise(resolve => view.addEventListener('message', function onMessage(event) {
-        if (event.data?.type !== GRADES_GRADE_ROSTER_IMPORT_RESULT_EVENT || event.data?.detail?.mode !== 'seatplan-refresh') return;
+        const detail = event.data?.detail;
+        if (event.data?.type !== GRADES_GRADE_ROSTER_IMPORT_RESULT_EVENT || detail?.mode !== 'seatplan-refresh'
+          || !matchesRequest(detail.requestId)) return;
         view.removeEventListener('message', onMessage);
-        resolve(event.data.detail);
+        resolve(detail);
       }));
     }
     async function saveRoster(edit) {
@@ -142,8 +144,14 @@ test('saving the grades roster updates the linked seatplan without replacing its
     setTab('grades');
     await saveRoster(() => []);
     const canAccessGradeVault = grades.canAccessGradeVault.bind(grades);
+    const respond = grades.respondWithCourseSeatplanRoster.bind(grades);
+    let lockedRequestId;
     grades.canAccessGradeVault = () => false;
-    const lockedResponse = nextRosterRefresh();
+    grades.respondWithCourseSeatplanRoster = detail => {
+      lockedRequestId ??= detail.requestId;
+      return respond(detail);
+    };
+    const lockedResponse = nextRosterRefresh(requestId => requestId === lockedRequestId);
     setTab('seatplan');
     const lockedResult = await lockedResponse;
     const locked = {
@@ -153,6 +161,7 @@ test('saving the grades roster updates the linked seatplan without replacing its
       unlockDialogOpened: grades.refs.gradeVaultDialog.open,
     };
     grades.canAccessGradeVault = canAccessGradeVault;
+    grades.respondWithCourseSeatplanRoster = respond;
     controller.markChanged('grades');
     await waitFor('Empty course roster was ignored', () => seatName('1-1') === '' && !unseated().includes('Lernperson C'));
     showSavedPlan('.course-seatplan-item:not(.is-current)');
@@ -160,9 +169,10 @@ test('saving the grades roster updates the linked seatplan without replacing its
 
     let delayed;
     let delayedRequests = 0;
-    const respond = grades.respondWithCourseSeatplanRoster.bind(grades);
+    let delayedRequestId;
     grades.respondWithCourseSeatplanRoster = (detail) => new Promise(resolve => {
       delayedRequests += 1;
+      delayedRequestId = detail.requestId;
       delayed = () => {
         grades.dispatchGradeRosterImportResult({
           ...detail, ok: true, students: [{ id: String(removed.id), first: 'Veraltete Liste' }],
@@ -177,7 +187,7 @@ test('saving the grades roster updates the linked seatplan without replacing its
     await openCourse(otherCourseId);
     await waitFor('Course switch failed', () => unseated().includes('Lernperson D'));
     grades.respondWithCourseSeatplanRoster = respond;
-    const lateResult = nextRosterRefresh();
+    const lateResult = nextRosterRefresh(requestId => requestId === delayedRequestId);
     delayed();
     await lateResult;
     const afterLateResponse = unseated();

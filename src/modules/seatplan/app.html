@@ -255,14 +255,27 @@
                 data-tooltip="Speichern">💾</button>
             </div>
           </div>
-          <label for="grid-dialog-rows">
-            Zeilen:
-            <input id="grid-dialog-rows" type="number" min="1" max="20" step="1" required />
-          </label>
-          <label for="grid-dialog-cols">
-            Spalten:
-            <input id="grid-dialog-cols" type="number" min="1" max="20" step="1" required />
-          </label>
+          <div class="grid-dialog-preview-controls">
+            <button type="button" class="ghost" data-grid-edge="top" aria-label="Zeile oben einfügen"
+              title="Zeile oben einfügen">+</button>
+            <button type="button" class="ghost" data-grid-edge="left" aria-label="Spalte links einfügen"
+              title="Spalte links einfügen">+</button>
+            <div id="grid-dialog-preview" role="img" aria-label="Vorschau des Sitzrasters"></div>
+            <button type="button" class="ghost" data-grid-edge="right" aria-label="Spalte rechts einfügen"
+              title="Spalte rechts einfügen">+</button>
+            <button type="button" class="ghost" data-grid-edge="bottom" aria-label="Zeile unten einfügen"
+              title="Zeile unten einfügen">+</button>
+          </div>
+          <div class="grid-dialog-dimensions">
+            <label for="grid-dialog-rows">
+              Zeilen:
+              <input id="grid-dialog-rows" type="number" min="1" max="20" step="1" required />
+            </label>
+            <label for="grid-dialog-cols">
+              Spalten:
+              <input id="grid-dialog-cols" type="number" min="1" max="20" step="1" required />
+            </label>
+          </div>
           <div class="dialog-actions">
             <button type="button" id="grid-dialog-minimum" class="ghost">Minimum</button>
           </div>

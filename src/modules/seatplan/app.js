@@ -46,6 +46,8 @@ import {
             gridDialogForm: document.getElementById('grid-dialog-form'),
             gridDialogRows: document.getElementById('grid-dialog-rows'),
             gridDialogCols: document.getElementById('grid-dialog-cols'),
+            gridDialogPreview: document.getElementById('grid-dialog-preview'),
+            gridDialogEdgeButtons: document.querySelectorAll('#grid-dialog [data-grid-edge]'),
             gridDialogCancel: document.getElementById('grid-dialog-cancel'),
             gridDialogMinimum: document.getElementById('grid-dialog-minimum'),
             exportPlan: document.getElementById('export-plan'),
@@ -612,6 +614,7 @@ import {
             courseGradeOccurrenceCategories: [],
             pendingCourseGradeModeSwitch: null,
           };
+          let gridDialogDraft = null;
           const STUDENTS_UPDATED_EVENT = 'classroom:students-updated';
           const SEATPLAN_SHELL_LAYOUT_EVENT = 'classroom:seatplan-shell-layout';
           const SEATPLAN_COURSE_CONTEXT_EVENT = 'classroom:seatplan-course-context';
@@ -5690,26 +5693,35 @@ import {
             applySeatPattern(ids, '≣ ≣');
           }
 
-          function applyGridDimensions(rows, cols) {
-            const normalizedRows = normalizeGridDimension(rows);
-            const normalizedCols = normalizeGridDimension(cols);
-            if (normalizedRows === null || normalizedCols === null) {
-              throw new Error('Ungültige Rastergröße.');
+          function applyGridDimensions(rows, cols, { rowOffset, colOffset }) {
+            const remapSeat = (id) => {
+              const coords = getSeatCoordinates(id);
+              if (!coords) return null;
+              const shifted = seatId(coords.row + rowOffset, coords.column + colOffset);
+              return isSeatWithinBounds(shifted, rows, cols) ? shifted : null;
+            };
+            const activeSeats = new Set([...state.activeSeats].map(remapSeat).filter(Boolean));
+            const seats = {};
+            for (const [id, occupant] of Object.entries(state.seats)) {
+              const shifted = remapSeat(id);
+              if (shifted) seats[shifted] = occupant;
             }
-            state.gridRows = normalizedRows;
-            state.gridCols = normalizedCols;
-            const active = new Set();
-            state.activeSeats.forEach(id => {
-              if (isSeatWithinBounds(id, normalizedRows, normalizedCols)) active.add(id);
-            });
-            state.activeSeats = active;
-            const nextSeats = {};
-            Object.keys(state.seats).forEach(id => {
-              if (isSeatWithinBounds(id, normalizedRows, normalizedCols)) {
-                nextSeats[id] = state.seats[id];
+            const mergedPairs = new Set();
+            for (const key of state.mergedPairs) {
+              const [first, second] = key.split('|').map(remapSeat);
+              if (activeSeats.has(first) && activeSeats.has(second)) {
+                mergedPairs.add(pairKey(first, second));
               }
-            });
-            state.seats = nextSeats;
+            }
+            state.gridRows = rows;
+            state.gridCols = cols;
+            state.activeSeats = activeSeats;
+            state.seats = seats;
+            state.mergedPairs = mergedPairs;
+            state.justMergedPairs.clear();
+            state.dragSourceSeat = null;
+            state.dragSourceTable = null;
+            state.dragPayloadType = null;
             buildGrid();
             refreshUnseated();
           }
@@ -5783,12 +5795,60 @@ import {
             refreshUnseated();
           }
 
+          function gridDialogInputForEdge(edge) {
+            return edge === 'top' || edge === 'bottom' ? els.gridDialogRows : els.gridDialogCols;
+          }
+
+          function renderGridDialogPreview() {
+            if (!gridDialogDraft) return;
+            if (els.gridDialogRows.validity.valid) gridDialogDraft.rows = els.gridDialogRows.valueAsNumber;
+            if (els.gridDialogCols.validity.valid) gridDialogDraft.cols = els.gridDialogCols.valueAsNumber;
+            const { rows, cols, rowOffset, colOffset } = gridDialogDraft;
+            const preview = els.gridDialogPreview;
+            const width = cols * Math.min(18, 210 / Math.max(rows, cols));
+            preview.parentElement.style.setProperty('--grid-preview-width', `${width}px`);
+            preview.style.aspectRatio = `${cols} / ${rows}`;
+            preview.style.gridTemplateColumns = `repeat(${cols}, minmax(0, 1fr))`;
+            preview.style.gridTemplateRows = `repeat(${rows}, minmax(0, 1fr))`;
+            preview.classList.toggle('is-flipped', state.perspectiveFlipped);
+            const cells = document.createDocumentFragment();
+            for (let row = 1; row <= rows; row += 1) {
+              for (let col = 1; col <= cols; col += 1) {
+                const id = seatId(row - rowOffset, col - colOffset);
+                const cell = document.createElement('span');
+                cell.className = 'grid-dialog-preview-cell';
+                cell.classList.toggle('is-active', state.activeSeats.has(id));
+                cell.classList.toggle('is-teacher', state.seats[id] === 'TEACHER');
+                cells.appendChild(cell);
+              }
+            }
+            preview.replaceChildren(cells);
+            els.gridDialogEdgeButtons.forEach(button => {
+              const input = gridDialogInputForEdge(button.dataset.gridEdge);
+              button.disabled = !input.validity.valid || input.valueAsNumber >= MAX_GRID_SIZE;
+            });
+          }
+
+          function insertGridDialogEdge(edge) {
+            const input = gridDialogInputForEdge(edge);
+            if (!gridDialogDraft || !input.validity.valid || input.valueAsNumber >= MAX_GRID_SIZE) return;
+            input.valueAsNumber += 1;
+            const leading = edge === 'top' || edge === 'left';
+            if (leading !== state.perspectiveFlipped) {
+              const offset = input === els.gridDialogRows ? 'rowOffset' : 'colOffset';
+              gridDialogDraft[offset] += 1;
+            }
+            renderGridDialogPreview();
+          }
+
           function showGridDialog() {
-            if (!els.gridDialog) return;
-            if (els.gridDialogRows) els.gridDialogRows.value = state.gridRows;
-            if (els.gridDialogCols) els.gridDialogCols.value = state.gridCols;
+            if (!els.gridDialog || els.gridDialog.open) return;
+            gridDialogDraft = { rows: state.gridRows, cols: state.gridCols, rowOffset: 0, colOffset: 0 };
+            els.gridDialogRows.value = state.gridRows;
+            els.gridDialogCols.value = state.gridCols;
+            renderGridDialogPreview();
             if (typeof els.gridDialog.showModal === 'function') {
-              if (!els.gridDialog.open) els.gridDialog.showModal();
+              els.gridDialog.showModal();
             } else {
               els.gridDialog.setAttribute('open', 'open');
             }
@@ -5801,6 +5861,7 @@ import {
 
           function closeGridDialog() {
             if (!els.gridDialog) return;
+            gridDialogDraft = null;
             if (typeof els.gridDialog.close === 'function') {
               if (els.gridDialog.open) els.gridDialog.close();
             }
@@ -10879,15 +10940,15 @@ import {
           }
 
           if (els.gridDialogForm) {
+            els.gridDialogRows.addEventListener('input', renderGridDialogPreview);
+            els.gridDialogCols.addEventListener('input', renderGridDialogPreview);
+            els.gridDialogEdgeButtons.forEach(button => {
+              button.addEventListener('click', () => insertGridDialogEdge(button.dataset.gridEdge));
+            });
             els.gridDialogForm.addEventListener('submit', e => {
               e.preventDefault();
-              const rows = parseInt(els.gridDialogRows?.value ?? '', 10);
-              const cols = parseInt(els.gridDialogCols?.value ?? '', 10);
-              if (!Number.isInteger(rows) || rows < 1 || !Number.isInteger(cols) || cols < 1) {
-                showMessage('Bitte gib gültige Werte (≥ 1) für Zeilen und Spalten ein.', 'warn');
-                return;
-              }
-              applyGridDimensions(rows, cols);
+              if (!gridDialogDraft || !els.gridDialogRows.validity.valid || !els.gridDialogCols.validity.valid) return;
+              applyGridDimensions(els.gridDialogRows.valueAsNumber, els.gridDialogCols.valueAsNumber, gridDialogDraft);
               closeGridDialog();
             });
           }
