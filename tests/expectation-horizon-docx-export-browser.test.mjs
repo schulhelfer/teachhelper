@@ -120,6 +120,100 @@ test('EWH exportiert vollständige DOCX-Dateien mit eigenen Inhalten im ZIP', { 
   });
 });
 
+test('EWH bettet die Prozentranggrafik mit Gleichständen und passendem Seitenverhältnis ein', { timeout: 60000 }, async (t) => {
+  const evaluate = await openDomBrowser(t);
+  const result = await evaluate(async () => {
+    const { GradesApp } = await import('/src/modules/grades/app.js?dom-test');
+    const { createDocxFromPreparedTemplate, prepareDocxTemplate } = await import('/src/shared/docx-template.js');
+    const scores = [6, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11];
+    const students = scores.map((_, index) => ({ id: index + 1 }));
+    const values = {
+      testScale: 'sek2',
+      testScaleSnapshot: { id: 'sek2', thresholds: [[0.9, 15], [0, 0]] },
+      testTasks: [{ id: 'task', maxBe: 12 }],
+      entries: Object.fromEntries(students.map(({ id }, index) => [id, { testScores: { task: scores[index] } }])),
+    };
+    const app = Object.create(GradesApp.prototype);
+    app.store = { getGradeTestScaleSettings: () => null, getExpectationHorizonLocation: () => '' };
+    app.getGradeStudentLegalDisplayName = ({ id }) => `Lernperson ${id}`;
+    const records = await app.buildExpectationHorizonStudentRecords({ students, values }, {
+      includePercentBoundaries: false,
+      includeExpectedPerformanceCompetences: false,
+    });
+    const [target] = records;
+    const template = await prepareDocxTemplate(await (await fetch('/src/modules/grades/expectation-horizon-template.docx')).arrayBuffer());
+    const generated = await createDocxFromPreparedTemplate(template, target.replacements, {
+      tableColumnReplacements: target.tableColumnReplacements,
+    });
+    const { entries } = await prepareDocxTemplate(generated);
+    const xml = new TextDecoder().decode(entries.find(({ name }) => name === 'word/document.xml').data);
+    const documentXml = new DOMParser().parseFromString(xml, 'application/xml');
+    const drawingNamespace = 'http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing';
+    const [extent] = documentXml.getElementsByTagNameNS(drawingNamespace, 'extent');
+    const [properties] = documentXml.getElementsByTagNameNS(drawingNamespace, 'docPr');
+    const { data } = entries.find(({ name }) => name.startsWith('word/media/') && name.endsWith('.png'));
+    const image = await createImageBitmap(new Blob([data], { type: 'image/png' }));
+    const canvas = document.createElement('canvas');
+    canvas.width = image.width;
+    canvas.height = image.height;
+    const context = canvas.getContext('2d');
+    context.drawImage(image, 0, 0);
+    image.close();
+    const barSideHasLabel = (left, right) => {
+      const { data: pixels } = context.getImageData(left, 139, right - left, 34);
+      return pixels.some((red, index) => index % 4 === 0 && red < 64 && pixels[index + 1] < 100);
+    };
+    return {
+      imageSize: [canvas.width, canvas.height],
+      extent: [Number(extent.getAttribute('cx')), Number(extent.getAttribute('cy'))],
+      description: properties.getAttribute('descr'),
+      tiedDescription: records[6].replacements['<<Prozentrang>>'].image.description,
+      barLabels: [barSideHasLabel(85, 635), barSideHasLabel(683, 1127)],
+    };
+  });
+  assert.deepEqual(result.imageSize, [1212, 470]);
+  assert.deepEqual(result.extent, [5760000, Math.round(5760000 * 470 / 1212)]);
+  assert.equal(result.description, 'Prozentrang 55');
+  assert.equal(result.tiedDescription, result.description);
+  assert.deepEqual(result.barLabels, [true, true]);
+});
+
+test('EWH-Grafik bricht enge Vergleichstexte um und beschriftet die Skala unterhalb des Balkens', { timeout: 60000 }, async (t) => {
+  const evaluate = await openDomBrowser(t);
+  const samples = await evaluate(async () => {
+    const { renderPercentileRankPng } = await import('/src/modules/grades/percentile-rank.js');
+    return Promise.all([25, 75].map(async (rank) => {
+      const canvas = document.createElement('canvas');
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      const fillText = ctx.fillText.bind(ctx);
+      const labels = [];
+      ctx.fillText = (text, x, y) => {
+        labels.push({ text, x, y });
+        fillText(text, x, y);
+      };
+      await renderPercentileRankPng(rank, { canvas });
+      const ticks = labels.filter(({ text }) => /^\d+ %$/.test(text));
+      const scaleY = Math.max(...ticks.map(({ y }) => y));
+      const markerX = ticks.find(({ text }) => text === `${rank} %`).x;
+      const comparison = labels.filter(({ x, y }) => y > labels[0].y && y < scaleY && (rank === 25 ? x < markerX : x > markerX));
+      return {
+        ticks: ticks.map(({ text }) => text),
+        tickRows: new Set(ticks.map(({ y }) => y)).size,
+        comparison: comparison.map(({ text }) => text).join(' '),
+        comparisonRows: new Set(comparison.map(({ y }) => y)).size,
+      };
+    }));
+  });
+  const expectedTicks = ['0 %', '25 %', '50 %', '75 %', '100 %'];
+  for (const sample of samples) {
+    assert.deepEqual(sample.ticks, expectedTicks);
+    assert.equal(sample.tickRows, 1);
+    assert.ok(sample.comparisonRows > 1);
+  }
+  assert.equal(samples[0].comparison, 'Schlechtere Leistung als du');
+  assert.equal(samples[1].comparison, 'Bessere Leistung als du');
+});
+
 test('EWH-DOCX-Erzeugung funktioniert unter echter CSP offline aus dem PWA-Cache', { timeout: 60000 }, async (t) => {
   const evaluate = await openDomBrowser(t);
   await evaluate(async () => {
