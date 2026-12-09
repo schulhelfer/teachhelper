@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import {
   cleanExpectationHorizonLatexTask,
+  findExpectationHorizonLatexItemLists,
   splitExpectationHorizonLatexSubTasks,
   stripExpectationHorizonLatexComments,
 } from '../src/modules/grades/expectation-horizon-latex.js';
@@ -134,6 +135,22 @@ test('liniert contributes only its mandatory argument to the solution paragraphs
   const withoutSolutions = cleanExpectationHorizonLatexTask(source, { includeSolutions: false });
   assert.deepEqual(paragraphTexts(withoutSolutions), ['Aufgabe. (Hinweis.)']);
   assert.ok(withoutSolutions.runs.every((run) => !run.italic && !run.math));
+});
+
+test('itemize lists in liniert are selectable even when the command has an optional argument', () => {
+  const withArgument = String.raw`\liniert[4]{\begin{itemize}\item Kriterium eins (1 BE)\item Kriterium zwei (2 BE)\end{itemize}}`;
+  const withoutArgument = String.raw`\liniert{\begin{itemize}\item Kriterium drei\end{itemize}}`;
+  const solution = String.raw`\lsg{\begin{itemize}\item Lösungshinweis\end{itemize}}`;
+  const source = [withArgument, withoutArgument, solution].join('\n');
+  const lists = findExpectationHorizonLatexItemLists(source);
+  assert.deepEqual(lists.map(({ items }) => items.map((item) => item.trim())), [
+    ['Kriterium eins (1 BE)', 'Kriterium zwei (2 BE)'],
+    ['Kriterium drei'],
+  ]);
+  assert.deepEqual(lists.map(({ start, end }) => source.slice(start, end)), [
+    String.raw`\begin{itemize}\item Kriterium eins (1 BE)\item Kriterium zwei (2 BE)\end{itemize}`,
+    String.raw`\begin{itemize}\item Kriterium drei\end{itemize}`,
+  ]);
 });
 
 test('lsg environment content is inserted as solution paragraph when solutions are on', () => {

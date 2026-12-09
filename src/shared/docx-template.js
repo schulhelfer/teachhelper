@@ -1654,7 +1654,7 @@ function normalizeTableColumnReplacements(tableColumnReplacements) {
       return {
         header,
         values: Array.isArray(item.values) ? item.values.map((value) => (
-          isWordRichTextValue(value)
+          value === null && item.preserveNull === true ? null : isWordRichTextValue(value)
             ? { runs: normalizeWordRichTextRuns(value) || [] }
             : String(value ?? "")
         )) : [],
@@ -1665,6 +1665,9 @@ function normalizeTableColumnReplacements(tableColumnReplacements) {
         numberContinuation: item.numberContinuation === true,
         numberTargetRows: item.numberTargetRows === true,
         targetRowLabels: Array.isArray(item.targetRowLabels) ? item.targetRowLabels.map(String) : [],
+        targetPlainLabels: Array.isArray(item.targetPlainLabels) ? item.targetPlainLabels : [],
+        targetRowFormatting: item.targetRowFormatting || null,
+        clearParagraphIndentRows: Array.isArray(item.clearParagraphIndentRows) ? item.clearParagraphIndentRows : [],
         sourceRowIndices: Array.isArray(item.sourceRowIndices) ? item.sourceRowIndices.map((indices) => (
           Array.isArray(indices) ? indices.filter((index) => Number.isInteger(index) && index >= 0) : []
         )) : null,
@@ -1828,15 +1831,30 @@ function remapWordTableSectionRows(doc, table, targetRows, replacement, endRow) 
   targetRows.splice(0, targetRows.length, ...rows);
 }
 
-function setWordTableTargetRowNumbers(doc, targetRows, targetColumnIndex, labels = []) {
+function setWordTableTargetRowNumbers(doc, targetRows, targetColumnIndex, labels, plainLabels) {
   targetRows.forEach((row, rowIndex) => {
     const cell = getChildElementsByLocalName(row, "tc")[targetColumnIndex];
     if (!cell) {
       return;
     }
     removeWordCellNumbering(cell);
-    setWordCellText(doc, cell, `(${labels[rowIndex] || rowIndex + 1})`);
+    const label = labels[rowIndex] || rowIndex + 1;
+    setWordCellText(doc, cell, plainLabels[rowIndex] ? String(label) : `(${label})`);
   });
+}
+
+function setWordTableReplacementCell(doc, cell, replacement, rowIndex, richTextContext) {
+  const value = replacement.values[rowIndex];
+  if (!cell || value === null) return false;
+  setWordCellText(doc, cell, value, richTextContext);
+  if (replacement.clearParagraphIndentRows[rowIndex]) {
+    getChildElementsByLocalName(cell, "p").forEach((paragraph) => {
+      const properties = getChildElementsByLocalName(paragraph, "pPr")[0];
+      if (getChildElementsByLocalName(properties, "numPr").length) return;
+      getChildElementsByLocalName(properties, "ind").forEach((indent) => indent.remove());
+    });
+  }
+  return true;
 }
 
 function getWordTableSectionTargetRows(bodyRows, targetColumnIndex, sectionEndText) {
@@ -1851,6 +1869,141 @@ function getWordTableSectionTargetRows(bodyRows, targetColumnIndex, sectionEndTe
     endRow: bodyRows[endIndex],
     rows: bodyRows.slice(0, endIndex)
   };
+}
+
+function ensureWordProperties(doc, element, name) {
+  const existing = getChildElementsByLocalName(element, name)[0];
+  if (existing) return existing;
+  const properties = doc.createElementNS(getWordNamespace(doc), `w:${name}`);
+  element.prepend(properties);
+  return properties;
+}
+
+function ensureWordProperty(doc, properties, name, following = []) {
+  const existing = getChildElementsByLocalName(properties, name)[0];
+  if (existing) return existing;
+  const property = doc.createElementNS(getWordNamespace(doc), `w:${name}`);
+  const next = Array.from(properties.children).find((child) => following.includes(child.localName));
+  properties.insertBefore(property, next || null);
+  return property;
+}
+
+function getWordTableGridWidth(table, headerCell, index, namespace) {
+  const grid = getChildElementsByLocalName(table, "tblGrid")[0];
+  const gridColumn = getChildElementsByLocalName(grid, "gridCol")[index];
+  const gridWidth = Number(gridColumn?.getAttributeNS(namespace, "w"));
+  if (gridWidth > 0) return { type: "dxa", width: gridWidth };
+  const properties = getChildElementsByLocalName(headerCell, "tcPr")[0];
+  const width = getChildElementsByLocalName(properties, "tcW")[0];
+  return { type: width?.getAttributeNS(namespace, "type") || "auto", width: Number(width?.getAttributeNS(namespace, "w")) || 0 };
+}
+
+function setWordTableCellWidth(doc, properties, { type, width }) {
+  const namespace = getWordNamespace(doc);
+  const cellWidth = ensureWordProperty(doc, properties, "tcW", [
+    "gridSpan", "hMerge", "vMerge", "tcBorders", "shd", "noWrap", "tcMar", "textDirection", "tcFitText", "vAlign", "hideMark"
+  ]);
+  cellWidth.setAttributeNS(namespace, "w:type", type);
+  cellWidth.setAttributeNS(namespace, "w:w", String(width));
+}
+
+function getWordTableRowFormatting(doc, table, headerCells, replacements) {
+  const replacement = replacements.find((item) => item.targetRowFormatting && item.targetSectionEndText
+    && findWordTableHeaderColumnIndex(headerCells, item.header) >= 0);
+  if (!replacement) return null;
+  const numberColumn = findWordTableHeaderColumnIndex(headerCells, replacement.targetRowHeader);
+  if (numberColumn < 0) return null;
+  const { mergeHeaders, mergedRows, shadedRows, fill } = replacement.targetRowFormatting;
+  const start = findWordTableHeaderColumnIndex(headerCells, mergeHeaders[0]);
+  const end = findWordTableHeaderColumnIndex(headerCells, mergeHeaders[1]);
+  const namespace = getWordNamespace(doc);
+  const merge = start >= 0 && end === start + 1 ? {
+    start,
+    end,
+    leftWidth: getWordTableGridWidth(table, headerCells[start], start, namespace),
+    rightWidth: getWordTableGridWidth(table, headerCells[end], end, namespace)
+  } : null;
+  const getRows = () => getWordTableSectionTargetRows(
+    getChildElementsByLocalName(table, "tr").slice(1), numberColumn, replacement.targetSectionEndText
+  )?.rows || [];
+  return { numberColumn, columnCount: headerCells.length, merge, mergedRows, shadedRows, fill, getRows };
+}
+
+function resetWordTableRowFormatting(doc, formatting) {
+  const { merge, fill, columnCount, numberColumn, getRows } = formatting;
+  const namespace = getWordNamespace(doc);
+  let taskCells = [];
+  for (const row of getRows()) {
+    const cells = getChildElementsByLocalName(row, "tc");
+    if (merge && cells.length === columnCount - 1) {
+      const cell = cells[merge.start];
+      const properties = getChildElementsByLocalName(cell, "tcPr")[0];
+      const span = getChildElementsByLocalName(properties, "gridSpan")[0];
+      if (span?.getAttributeNS(namespace, "val") === "2") {
+        span.remove();
+        setWordTableCellWidth(doc, properties, merge.leftWidth);
+        const restored = createWordTableCell(doc, "");
+        setWordTableCellWidth(doc, ensureWordProperties(doc, restored, "tcPr"), merge.rightWidth);
+        cell.after(restored);
+        cells.splice(merge.end, 0, restored);
+      }
+    }
+
+    const numberCell = cells[numberColumn];
+    const number = numberCell && normalizeWordCellText(getWordElementText(numberCell));
+    if (/^\d+[a-z]*\.\d+$/i.test(number)) {
+      const shades = taskCells.map((cell) => {
+        const properties = getChildElementsByLocalName(cell, "tcPr")[0];
+        return getChildElementsByLocalName(properties, "shd")[0];
+      });
+      if (shades.every((shade) => shade?.getAttributeNS(namespace, "fill") === fill
+        && !shade.hasAttributeNS(namespace, "themeFill"))) {
+        shades.forEach((shade) => shade.remove());
+      }
+    } else {
+      taskCells = cells;
+    }
+
+  }
+}
+
+function applyWordTableRowFormatting(doc, { merge, mergedRows, shadedRows, fill, getRows, columnCount }) {
+  const namespace = getWordNamespace(doc);
+  getRows().forEach((row, index) => {
+    const cells = getChildElementsByLocalName(row, "tc");
+    if (shadedRows[index]) {
+      cells.forEach((cell) => {
+        const properties = ensureWordProperties(doc, cell, "tcPr");
+        getChildElementsByLocalName(properties, "shd").forEach((shading) => shading.remove());
+        const shading = ensureWordProperty(doc, properties, "shd", [
+          "noWrap", "tcMar", "textDirection", "tcFitText", "vAlign", "hideMark"
+        ]);
+        shading.setAttributeNS(namespace, "w:val", "clear");
+        shading.setAttributeNS(namespace, "w:color", "auto");
+        shading.setAttributeNS(namespace, "w:fill", fill);
+      });
+    }
+
+    if (!merge || !mergedRows[index] || cells.length !== columnCount) return;
+    const cell = cells[merge.start];
+    const next = cells[merge.end];
+    const properties = ensureWordProperties(doc, cell, "tcPr");
+    const { leftWidth, rightWidth } = merge;
+    const width = leftWidth.type === rightWidth.type
+      ? { type: leftWidth.type, width: leftWidth.width + rightWidth.width }
+      : { type: "auto", width: 0 };
+    setWordTableCellWidth(doc, properties, width);
+    const span = ensureWordProperty(doc, properties, "gridSpan", [
+      "hMerge", "vMerge", "tcBorders", "shd", "noWrap", "tcMar", "textDirection", "tcFitText", "vAlign", "hideMark"
+    ]);
+    span.setAttributeNS(namespace, "w:val", "2");
+    next.remove();
+    getChildElementsByLocalName(cell, "p").forEach((paragraph) => {
+      const paragraphProperties = ensureWordProperties(doc, paragraph, "pPr");
+      const alignment = ensureWordProperty(doc, paragraphProperties, "jc", ["textDirection", "textAlignment", "rPr", "sectPr"]);
+      alignment.setAttributeNS(namespace, "w:val", "left");
+    });
+  });
 }
 
 function applyTableColumnReplacements(doc, replacements, stats = null, richTextContext = null) {
@@ -1869,6 +2022,8 @@ function applyTableColumnReplacements(doc, replacements, stats = null, richTextC
     if (!headerCells.length) {
       return;
     }
+    const rowFormatting = getWordTableRowFormatting(doc, table, headerCells, replacements);
+    if (rowFormatting) resetWordTableRowFormatting(doc, rowFormatting);
     replacements.forEach((replacement, replacementIndex) => {
       const bodyRows = getChildElementsByLocalName(table, "tr").slice(1);
       const replacementStats = stats ? stats[replacementIndex] : null;
@@ -1912,13 +2067,12 @@ function applyTableColumnReplacements(doc, replacements, stats = null, richTextC
             );
             removeUnusedWordTableRowsForReplacement(targetRows, replacement);
             if (replacement.numberTargetRows) {
-              setWordTableTargetRowNumbers(doc, targetRows, targetColumnIndex, replacement.targetRowLabels);
+              setWordTableTargetRowNumbers(doc, targetRows, targetColumnIndex, replacement.targetRowLabels, replacement.targetPlainLabels);
             }
           }
           targetRows.slice(0, replacement.values.length).forEach((row, rowIndex) => {
             const cell = getChildElementsByLocalName(row, "tc")[columnIndex];
-            if (cell) {
-              setWordCellText(doc, cell, replacement.values[rowIndex], richTextContext);
+            if (setWordTableReplacementCell(doc, cell, replacement, rowIndex, richTextContext)) {
               if (replacementStats) {
                 replacementStats.applied = true;
               }
@@ -1939,8 +2093,7 @@ function applyTableColumnReplacements(doc, replacements, stats = null, richTextC
         }
         targetRows.slice(0, replacement.values.length).forEach((row, rowIndex) => {
           const cell = getChildElementsByLocalName(row, "tc")[columnIndex];
-          if (cell) {
-            setWordCellText(doc, cell, replacement.values[rowIndex], richTextContext);
+          if (setWordTableReplacementCell(doc, cell, replacement, rowIndex, richTextContext)) {
             if (replacementStats) {
               replacementStats.applied = true;
             }
@@ -1950,11 +2103,10 @@ function applyTableColumnReplacements(doc, replacements, stats = null, richTextC
       }
       bodyRows.slice(0, replacement.values.length).forEach((row, rowIndex) => {
         const cell = getChildElementsByLocalName(row, "tc")[columnIndex];
-        if (cell) {
-          setWordCellText(doc, cell, replacement.values[rowIndex], richTextContext);
-        }
+        setWordTableReplacementCell(doc, cell, replacement, rowIndex, richTextContext);
       });
     });
+    if (rowFormatting) applyWordTableRowFormatting(doc, rowFormatting);
   });
 }
 

@@ -30,14 +30,17 @@ export function formatGradeSubTaskLetter(index) {
 
 export function normalizeGradeTestTasks(tasks = [], options = {}) {
   const usedIds = new Set();
+  const normalizeId = (value) => {
+    let id = value;
+    let suffix = 2;
+    while (usedIds.has(id)) id = `${value}-${suffix++}`;
+    usedIds.add(id);
+    return id;
+  };
   const normalizeItems = (items, prefix = "") => (Array.isArray(items) ? items : [])
     .map((raw, index) => {
       const item = raw && typeof raw === "object" ? raw : {};
-      const idBase = normalizeTaskId(item.id) || `${prefix}${index + 1}`;
-      let id = idBase;
-      let suffix = 2;
-      while (usedIds.has(id)) id = `${idBase}-${suffix++}`;
-      usedIds.add(id);
+      const id = normalizeId(normalizeTaskId(item.id) || `${prefix}${index + 1}`);
       const afb = String(item.afb || "").trim().toUpperCase();
       return {
         id,
@@ -57,6 +60,9 @@ export function normalizeGradeTestTasks(tasks = [], options = {}) {
     .map((task, index) => ({ ...task, sortOrder: index + 1 }));
   let normalized = normalizeItems(tasks);
   if (!normalized.length && options.ensureDefault !== false) normalized = normalizeItems([{}]);
+  const taskStructures = normalized.map(({ source, ...task }) => ({
+    task, source, subTasks: normalizeItems(source.subTasks, `${task.id}-part-`)
+  }));
   let bonusAssigned = false;
   const claimBonus = (task) => {
     if (task.isBonus !== true) return task;
@@ -65,11 +71,28 @@ export function normalizeGradeTestTasks(tasks = [], options = {}) {
     bonusAssigned = true;
     return task;
   };
-  return normalized.map(({ source, ...task }) => {
-    const subTasks = normalizeItems(source.subTasks, `${task.id}-part-`).map(({ source: childSource, ...child }) => child);
-    if (!subTasks.length) return claimBonus(task);
+  const withItems = (task, source) => {
+    if (!Array.isArray(source.items) || !source.items.length) return task;
+    const items = source.items.map((item, index) => ({
+      id: normalizeId(normalizeTaskId(item?.id) || `${task.id}-item-${index + 1}`),
+      title: String(item?.title || "").trim().replace(/\s+/g, " ") || `Item ${index + 1}`,
+      maxBe: normalizeMaxBe(item?.maxBe),
+      ...(item?.importKey ? { importKey: String(item.importKey) } : {}),
+      ...(Array.isArray(item?.content?.runs) ? { content: { runs: item.content.runs.map((run) => ({
+        text: String(run?.text ?? ""),
+        bold: run?.bold === true,
+        italic: run?.italic === true,
+        math: run?.math === true,
+        paragraphBreak: run?.paragraphBreak === true,
+        ...(run?.list === "hyphenBullet" ? { list: run.list, listLevel: Number(run.listLevel) || 0 } : {})
+      })) } } : {})
+    }));
+    return { ...task, maxBe: null, items };
+  };
+  return taskStructures.map(({ task, source, subTasks }) => {
+    if (!subTasks.length) return withItems(claimBonus(task), source);
     const parent = claimBonus({ ...task, maxBe: null, afb: "" });
-    return { ...parent, subTasks: subTasks.map(claimBonus) };
+    return { ...parent, subTasks: subTasks.map(({ source: childSource, ...child }) => withItems(claimBonus(child), childSource)) };
   });
 }
 
@@ -95,7 +118,7 @@ export function resolveGradeSubTaskInheritance(parent, child) {
   return resolved;
 }
 
-export function getGradeTestScoringTasks(tasks = []) {
+export function getGradeTestTaskUnits(tasks = []) {
   return normalizeGradeTestTasks(tasks, { ensureDefault: false }).flatMap((task, index) => (
     task.subTasks?.length
       ? task.subTasks.map((child, childIndex) => ({
@@ -107,9 +130,29 @@ export function getGradeTestScoringTasks(tasks = []) {
   ));
 }
 
+function getGradeTestUnitItems(unit) {
+  return (unit.items || []).map((item, index) => ({
+    ...item,
+    label: `${unit.label}.${index + 1}`,
+    itemOf: unit.id,
+    parentId: unit.parentId,
+    afb: unit.afb,
+    ...(unit.isBonus ? { isBonus: true, inheritedBonus: true } : {})
+  }));
+}
+
+export function getGradeTestScoringTasks(tasks = []) {
+  return getGradeTestTaskUnits(tasks).flatMap((unit) => unit.items?.length ? getGradeTestUnitItems(unit) : [unit]);
+}
+
+export function getGradeTestDetailRows(tasks = []) {
+  return getGradeTestTaskUnits(tasks).flatMap((unit) => [unit, ...getGradeTestUnitItems(unit)]);
+}
+
 export function mapGradeTestScoringTasks(tasks, transform) {
+  const mapUnit = (unit) => unit.items?.length ? { ...transform(unit), items: unit.items.map(transform) } : transform(unit);
   return normalizeGradeTestTasks(tasks, { ensureDefault: false }).map((task) => (
-    task.subTasks?.length ? { ...task, subTasks: task.subTasks.map(transform) } : transform(task)
+    task.subTasks?.length ? { ...task, subTasks: task.subTasks.map(mapUnit) } : mapUnit(task)
   ));
 }
 
@@ -138,15 +181,15 @@ export function calculateGradeTaskScoreSummary(tasks, scores = {}) {
 }
 
 export function isGradeTaskGroupDeficitFollowUpScore(task, scores = {}) {
-  if (task?.deficitDiagnosisFollowUp !== true || !task.subTasks?.length) return false;
-  if (task.subTasks.some((child) => !(normalizeMaxBe(child.maxBe) > 0))) return false;
+  if (task?.deficitDiagnosisFollowUp !== true || !(task.subTasks?.length || task.items?.length)) return false;
+  if (getGradeTestScoringTasks([task]).some((child) => !(child.maxBe > 0))) return false;
   const summary = calculateGradeTaskScoreSummary([task], scores || {});
   return !summary.invalid && summary.earnedSum !== null && summary.earnedSum < summary.maxSum / 3;
 }
 
 export function getGradeTestDeficitFollowUpTargets(tasks = []) {
   const normalized = normalizeGradeTestTasks(tasks, { ensureDefault: false });
-  const leaves = getGradeTestScoringTasks(normalized);
+  const leaves = getGradeTestTaskUnits(normalized);
   return normalized.flatMap((task, index) => {
     if (task.subTasks?.length && task.deficitDiagnosisFollowUp === true) {
       return [{ id: task.id, label: String(index + 1), task, isGroup: true }];
@@ -156,7 +199,7 @@ export function getGradeTestDeficitFollowUpTargets(tasks = []) {
       : leaves.filter((leaf) => leaf.id === task.id);
     return ownLeaves
       .filter((leaf) => leaf.deficitDiagnosisFollowUp === true && leaf.inheritedDeficitFollowUp !== true)
-      .map((leaf) => ({ id: leaf.id, label: leaf.label, task: leaf, isGroup: false }));
+      .map((leaf) => ({ id: leaf.id, label: leaf.label, task: leaf, isGroup: Boolean(leaf.items?.length) }));
   });
 }
 

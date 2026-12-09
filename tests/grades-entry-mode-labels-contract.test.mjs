@@ -36,6 +36,6 @@ test('the BE entry table declares each student entry before using its scores', (
   const table = appSource.slice(start, end);
   const entryDeclaration = table.indexOf('const entry = Object.prototype.hasOwnProperty.call(entries, student.id)');
   const scoreDeclaration = table.indexOf('const scores = normalizeGradeTestScores(entry?.testScores);', entryDeclaration);
-  const scoreUse = table.indexOf('calculateGradeTestValue(tasks, scores', scoreDeclaration);
+  const scoreUse = table.indexOf('calculateGradeTestValue(sourceTasks, scores', scoreDeclaration);
   assert.ok(entryDeclaration >= 0 && scoreDeclaration > entryDeclaration && scoreUse > scoreDeclaration);
 });

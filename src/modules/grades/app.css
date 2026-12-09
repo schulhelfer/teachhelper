@@ -5167,6 +5167,229 @@
           grid-row: 3 / 4;
         }
 
+        .grade-test-item-actions {
+          grid-column: 1 / -1;
+          grid-row: 5 / 6;
+          display: flex;
+          justify-self: center;
+          max-width: 100%;
+          border: 1px solid var(--border-control);
+          border-radius: 8px;
+        }
+
+        .grade-test-item-actions > button {
+          display: flex;
+          align-items: center;
+          justify-content: center;
+          gap: 0.2rem;
+          min-width: 0;
+          min-height: 1.5rem;
+          margin: 0;
+          padding: 0.15rem 0.35rem;
+          border: 0;
+          border-radius: 0;
+          box-shadow: none;
+          font-size: 0.72rem;
+          line-height: 1.2;
+        }
+
+        .grade-test-item-actions > button:first-child {
+          border-start-start-radius: 7px;
+          border-end-start-radius: 7px;
+        }
+
+        .grade-test-item-actions > button:last-child {
+          border-start-end-radius: 7px;
+          border-end-end-radius: 7px;
+        }
+
+        .grade-test-item-actions > button + button {
+          min-width: 1.5rem;
+          border-inline-start: 1px solid var(--border-control);
+          font-size: 0.9rem;
+        }
+
+        .grade-test-item-actions > button:focus-visible {
+          box-shadow: inset 0 0 0 2px var(--focus-outline);
+        }
+
+        .grade-test-item-toggle-icon {
+          font-size: 1rem;
+          line-height: 0.75;
+        }
+
+        .grade-test-item-toggle-icon::before {
+          content: "▸";
+        }
+
+        [data-grade-test-items][aria-expanded="true"] .grade-test-item-toggle-icon::before {
+          content: "▾";
+        }
+
+        .grades-test-entry-table th.grade-test-item-col,
+        .grades-test-entry-table td.grade-test-item-col {
+          width: 5.2rem;
+          min-width: 5.2rem;
+          max-width: 5.2rem;
+          background: var(--surface-control-subtle);
+        }
+
+        .grades-test-entry-table .grade-test-item-col[hidden] {
+          display: none;
+        }
+
+        .grade-test-item-head {
+          position: absolute;
+          inset: 0.34rem 0.2rem 0.22rem;
+          grid-template-columns: minmax(0, 1fr);
+          grid-template-rows: auto minmax(0, 1fr) auto;
+          align-items: start;
+          row-gap: 0.1rem;
+        }
+
+        .grade-test-item-head .grade-test-task-title {
+          width: 100%;
+          padding-inline: 0.2rem;
+          font-size: 0.72rem;
+        }
+
+        .grade-test-item-head .grade-test-task-max {
+          grid-template-columns: auto minmax(0, 3rem);
+        }
+
+        .grade-test-item-text {
+          align-self: stretch;
+          min-width: 0;
+          container-type: size;
+          overflow: hidden;
+        }
+
+        .grade-test-item-title {
+          display: -webkit-box;
+          max-height: 100%;
+          overflow: hidden;
+          hyphens: auto;
+          overflow-wrap: anywhere;
+          -webkit-box-orient: vertical;
+          -webkit-line-clamp: 3;
+          -webkit-line-clamp: max(1, round(down, 100cqh / 1lh, 1));
+          font-size: 0.73rem;
+          font-weight: 500;
+          line-height: 1.2;
+          text-align: start;
+        }
+
+        .grade-test-item-title:focus-visible {
+          outline: 2px solid var(--focus-outline);
+          outline-offset: -2px;
+        }
+
+        .grade-test-item-max-summary {
+          display: flex;
+          min-height: 2rem;
+        }
+
+        .grade-test-item-summary {
+          text-align: center;
+          font-weight: 700;
+        }
+
+        .grade-test-items-dialog-content {
+          display: grid;
+          gap: 0.65rem;
+        }
+
+        .grade-test-items-dialog-actions {
+          display: flex;
+          justify-content: flex-end;
+          gap: 0.5rem;
+        }
+
+        .grade-test-item-edit-row {
+          display: flex;
+          align-items: center;
+          gap: 0.5rem;
+        }
+
+        .grade-test-item-edit-row > input {
+          flex: 1;
+          min-width: 0;
+        }
+
+        .grade-test-item-add {
+          justify-self: start;
+        }
+
+        .grade-test-item-import-choice {
+          display: flex;
+          align-items: center;
+          gap: 0.5rem;
+        }
+
+        .grade-test-items-dialog:has(.grade-test-item-import-list) {
+          width: min(680px, calc(100vw - 24px));
+          max-width: 680px;
+        }
+
+        .grade-test-items-dialog:has(.grade-test-item-import-list) .grade-test-items-dialog-content {
+          max-height: 60vh;
+          overflow: auto;
+        }
+
+        .grade-test-item-import-list {
+          min-width: 0;
+          margin: 0;
+          padding: 0.4rem 0.6rem 0.55rem;
+          border: 1px solid var(--border-subtle);
+          border-radius: 8px;
+        }
+
+        .grade-test-item-import-list legend {
+          max-width: 100%;
+          padding-inline: 0.25rem;
+          font-weight: 700;
+        }
+
+        .grade-test-item-import-list table {
+          width: 100%;
+          table-layout: fixed;
+          border-collapse: separate;
+          border-spacing: 0 0.3rem;
+        }
+
+        .grade-test-item-import-list th {
+          text-align: left;
+          color: var(--muted);
+          font-size: 0.82rem;
+        }
+
+        .grade-test-item-import-list th:last-child {
+          width: 4.5rem;
+        }
+
+        .grade-test-item-import-list td {
+          vertical-align: top;
+        }
+
+        .grade-test-item-import-list td:first-child {
+          padding-inline-end: 0.5rem;
+        }
+
+        .grade-test-item-import-list textarea,
+        .grade-test-item-import-list td input {
+          width: 100%;
+          min-width: 0;
+          box-sizing: border-box;
+        }
+
+        .grade-test-item-import-list textarea {
+          resize: vertical;
+        }
+
+        .grade-test-item-import-list [aria-invalid="true"] {
+          border-color: var(--danger);
+        }
+
         .grade-test-task-afb {
           grid-row: 4 / 5;
           grid-template-columns: auto 3.75rem;

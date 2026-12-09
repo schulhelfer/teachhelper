@@ -177,18 +177,28 @@ export function stripExpectationHorizonLatexComments(text) {
 function scanExpectationHorizonLatexTaskLists(source, collectSolutions = false) {
   const tokens = /\\(?:(begin|end)\s*\{([^{}\s]+)\}|([a-zA-Z]+)\*?|[^\n])|\$\$?|[{}]/g;
   const parts = [[]];
+  const itemRanges = [[]];
   const environments = [];
   const solutionLists = [];
   let cursor = 0;
   let braceDepth = 0;
   let mathEnd = "";
   let foundTask = false;
+  let inTask = false;
+  let partLength = 0;
   let closedTaskList = false;
   let solutionEnvironment = null;
+  const append = (end) => {
+    const part = parts.at(-1);
+    const start = partLength + Number(part.length > 0);
+    part.push(source.slice(cursor, end));
+    partLength = start + end - cursor;
+    if (inTask) itemRanges.at(-1).push([start, partLength]);
+  };
   const collectSolutionList = (start, content, end) => {
     const list = scanExpectationHorizonLatexTaskLists(content);
     if (!list.closedTaskList) return;
-    parts.at(-1).push(source.slice(cursor, start));
+    append(start);
     solutionLists.push(list.parts);
     cursor = end;
   };
@@ -234,27 +244,39 @@ function scanExpectationHorizonLatexTaskLists(source, collectSolutions = false) 
 
     const startsTask = command === "task" && (atTop || insideTopTaskList);
     if (!startsList && !endsList && !startsTask) continue;
-    parts.at(-1).push(source.slice(cursor, match.index));
+    append(match.index);
     cursor = tokenEnd;
     if (startsList) {
+      inTask = false;
       cursor = skipExpectationHorizonLatexOptionalArguments(source, cursor, EXPECTATION_HORIZON_LATEX_TASK_ARGUMENT_DELIMITERS);
     }
     if (startsTask) {
-      if (foundTask) parts.push([]);
+      if (foundTask) {
+        parts.push([]);
+        itemRanges.push([]);
+        partLength = 0;
+      }
       foundTask = true;
+      inTask = true;
       cursor = skipExpectationHorizonLatexOptionalArguments(source, cursor);
     }
+    if (endsList) inTask = false;
   }
-  parts.at(-1).push(source.slice(cursor));
+  append(source.length);
   return {
     parts: foundTask ? parts.map((part) => part.join("\n")) : [],
+    itemRanges,
     solutionLists,
     closedTaskList
   };
 }
 
 export function splitExpectationHorizonLatexSubTasks(source, options = {}) {
-  const { parts, solutionLists } = scanExpectationHorizonLatexTaskLists(source, options.includeSolutions === true);
+  return inspectExpectationHorizonLatexSubTasks(source, options).parts;
+}
+
+export function inspectExpectationHorizonLatexSubTasks(source, options = {}) {
+  const { parts, itemRanges, solutionLists } = scanExpectationHorizonLatexTaskLists(source, options.includeSolutions === true);
   for (const solutions of solutionLists) {
     if (solutions.length !== parts.length) {
       const taskLabel = parts.length === 1 ? "Teilaufgabe" : "Teilaufgaben";
@@ -265,7 +287,76 @@ export function splitExpectationHorizonLatexSubTasks(source, options = {}) {
       parts[index] += `\n\\lsg{${solution}}`;
     });
   }
-  return parts;
+  return { parts, itemRanges };
+}
+
+function scanExpectationHorizonLatexItemLists(source, insideLiniert) {
+  const tokens = /\\(?:(begin|end)\s*\{([^{}\s]+)\}|([a-zA-Z]+)\*?|[^\n])|\$\$?|[{}]/g;
+  const environments = [];
+  const lists = [];
+  let list = null;
+  let braceDepth = 0;
+  let mathEnd = "";
+  let cursor = 0;
+  const finishItem = (end) => {
+    if (list.itemStart !== null) list.items.push(source.slice(list.itemStart, end));
+  };
+  for (const match of source.matchAll(tokens)) {
+    if (match.index < cursor) continue;
+    const [token, boundary, environment, command] = match;
+    if (mathEnd) {
+      if (token === mathEnd) mathEnd = "";
+      continue;
+    }
+    if (token.startsWith("$") || token === "\\(" || token === "\\[") {
+      mathEnd = token === "\\(" ? "\\)" : token === "\\[" ? "\\]" : token;
+      continue;
+    }
+    if (token === "{" || token === "}") {
+      braceDepth += token === "{" ? 1 : -1;
+      continue;
+    }
+    if (braceDepth) continue;
+    const tokenEnd = match.index + token.length;
+    if (boundary === "begin") {
+      if (environment === "itemize" && environments.every((name) => name === "minipage")) {
+        list = { start: match.index, depth: environments.length + 1, items: [], itemStart: null };
+        cursor = skipExpectationHorizonLatexOptionalArguments(source, tokenEnd);
+      }
+      environments.push(environment);
+    } else if (boundary === "end" && environments.at(-1) === environment) {
+      if (list && environment === "itemize" && environments.length === list.depth) {
+        finishItem(match.index);
+        if (list.items.length) lists.push({ start: list.start, end: tokenEnd, items: list.items });
+        list = null;
+      }
+      environments.pop();
+    } else if (list && command === "item" && environments.length === list.depth) {
+      finishItem(match.index);
+      list.itemStart = skipExpectationHorizonLatexOptionalArguments(source, tokenEnd);
+      cursor = list.itemStart;
+    } else if (command === "lsg" || command === "liniert") {
+      const argument = readExpectationHorizonLatexSolutionArgument(source, tokenEnd);
+      if (!argument) continue;
+      if (command === "liniert" && !insideLiniert && !list && environments.every((name) => name === "minipage")) {
+        const criteria = scanExpectationHorizonLatexItemLists(argument.content, true);
+        for (const { start, end, items } of criteria) {
+          lists.push({
+            start: argument.contentStart + start,
+            end: argument.contentStart + end,
+            items,
+            insideLiniert: true
+          });
+        }
+      }
+      cursor = argument.end;
+    }
+  }
+  return lists;
+}
+
+export function findExpectationHorizonLatexItemLists(source) {
+  return scanExpectationHorizonLatexItemLists(source, false);
 }
 
 function readExpectationHorizonLatexSolutionArgument(source, start) {
@@ -277,6 +368,7 @@ function readExpectationHorizonLatexSolutionArgument(source, start) {
   if (closeIndex < 0) return null;
   return {
     content: source.slice(openIndex + 1, closeIndex),
+    contentStart: openIndex + 1,
     end: skipExpectationHorizonLatexOptionalArguments(source, closeIndex + 1)
   };
 }

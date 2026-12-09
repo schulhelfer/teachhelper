@@ -12,10 +12,15 @@ test('normal EWH documents number and resize task rows from the Nr. column', () 
   const methodEnd = appSource.indexOf('\n  buildExpectationHorizonZipFileName(', methodStart);
   assert.ok(methodStart >= 0 && methodEnd > methodStart);
   const method = appSource.slice(methodStart, methodEnd);
-  const afbReplacementStart = method.indexOf('header: "AFB"');
-  const afbReplacementEnd = method.indexOf('header: "BE1"', afbReplacementStart);
+  assert.match(method, /this\.buildExpectationHorizonTaskTemplateColumnReplacements\(/);
+  const helperStart = appSource.indexOf('\n  buildExpectationHorizonTaskTemplateColumnReplacements(');
+  const helperEnd = appSource.indexOf('\n  async buildCurrentExpectationHorizonDialogTemplateDownload(', helperStart);
+  assert.ok(helperStart >= 0 && helperEnd > helperStart);
+  const helper = appSource.slice(helperStart, helperEnd);
+  const afbReplacementStart = helper.indexOf('header: "AFB"');
+  const afbReplacementEnd = helper.indexOf('header: "BE1"', afbReplacementStart);
   assert.ok(afbReplacementStart >= 0 && afbReplacementEnd > afbReplacementStart);
-  const replacement = method.slice(afbReplacementStart, afbReplacementEnd);
+  const replacement = helper.slice(afbReplacementStart, afbReplacementEnd);
 
   assert.match(replacement, /targetRowHeader: "Nr\."/);
   assert.match(replacement, /targetSectionEndText: "∑"/);

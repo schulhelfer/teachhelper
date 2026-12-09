@@ -7,11 +7,27 @@ export async function readEwhDocx(bytes) {
   const doc = new DOMParser().parseFromString(xml, 'application/xml');
   const namespace = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
   const mathNamespace = 'http://schemas.openxmlformats.org/officeDocument/2006/math';
-  const children = (element, name) => [...element.children].filter((child) => child.localName === name);
+  const children = (element, name) => [...(element?.children || [])].filter((child) => child.localName === name);
   const text = (element) => [...element.getElementsByTagNameNS(namespace, 't')].map((node) => node.textContent).join('');
   const table = doc.getElementsByTagNameNS(namespace, 'tbl')[0];
+  const rows = children(table, 'tr');
+  const cells = rows.map((row) => children(row, 'tc'));
+  const cellProperties = (cell, name) => children(children(cell, 'tcPr')[0], name)[0];
+  const cellSpan = (cell) => Number(cellProperties(cell, 'gridSpan')?.getAttributeNS(namespace, 'val')) || 1;
   return {
-    rows: children(table, 'tr').map((row) => children(row, 'tc').map(text)),
+    rows: cells.map((row) => row.flatMap((cell) => [text(cell), ...Array(cellSpan(cell) - 1).fill('')])),
+    rowLayouts: cells.map((row) => ({
+      spans: row.map(cellSpan),
+      fills: row.map((cell) => cellProperties(cell, 'shd')?.getAttributeNS(namespace, 'fill') || null),
+      widths: row.map((cell) => Number(cellProperties(cell, 'tcW')?.getAttributeNS(namespace, 'w')) || 0),
+      performanceAlignment: children(row[1], 'p').map((paragraph) => (
+        children(children(paragraph, 'pPr')[0], 'jc')[0]?.getAttributeNS(namespace, 'val') || null
+      )),
+    })),
+    performanceIndents: rows.map((row) => children(children(row, 'tc')[1], 'p')
+      .flatMap((paragraph) => children(paragraph, 'pPr'))
+      .filter((properties) => !children(properties, 'numPr').length)
+      .flatMap((properties) => children(properties, 'ind').map((indent) => indent.getAttributeNS(namespace, 'left')))),
     text: text(doc),
     math: ['f', 'rad', 'sSup'].map((name) => doc.getElementsByTagNameNS(mathNamespace, name).length),
     bold: children(children(table, 'tr')[1], 'tc')[1].getElementsByTagNameNS(namespace, 'b').length,
