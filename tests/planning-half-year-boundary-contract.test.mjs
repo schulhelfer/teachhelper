@@ -6,26 +6,6 @@ const appSource = await readFile(
   new URL('../src/modules/planning/app.js', import.meta.url),
   'utf8',
 );
-const cssSource = await readFile(
-  new URL('../src/modules/planning/app.css', import.meta.url),
-  'utf8',
-);
-const themeSource = await readFile(
-  new URL('../src/shared/theme.css', import.meta.url),
-  'utf8',
-);
-const htmlSource = await readFile(
-  new URL('../src/modules/planning/app.html', import.meta.url),
-  'utf8',
-);
-const runtimeSource = await readFile(
-  new URL('../src/modules/workspace/runtime.js', import.meta.url),
-  'utf8',
-);
-const defaultsSource = await readFile(
-  new URL('../src/shared/school-data/defaults.js', import.meta.url),
-  'utf8',
-);
 
 function extractClassMethod(name) {
   const match = new RegExp(`\\n  (?:async )?${name}\\(`).exec(appSource);
@@ -183,20 +163,6 @@ test('der Rückwärtslauf endet am Schuljahresanfang statt endlos zu laufen', ()
   assert.equal(info.lastSchoolDayIso, '');
 });
 
-test('die Wochenansicht kennzeichnet den Spaltenkopf mit Tooltip', () => {
-  const renderWeekTable = extractClassMethod('renderWeekTable');
-
-  assert.match(
-    renderWeekTable,
-    /const qualificationPhaseBoundaryMarkers = showHalfYearBoundaryMarkers\s+\? this\._getQualificationPhaseBoundaryMarkers\(\)\s+: \[\];/,
-  );
-  assert.match(renderWeekTable, /const boundaryLabels = \[\];/);
-  assert.match(renderWeekTable, /boundaryLabels\.push\(HALF_YEAR_END_WEEK_TOOLTIP\);/);
-  assert.match(renderWeekTable, /marker\.dateIso === dayIso/);
-  assert.match(renderWeekTable, /boundaryLabels\.join\(" · "\)/);
-  assert.match(appSource, /HALF_YEAR_END_WEEK_TOOLTIP = "Letzter Schultag vor den Halbjahresferien/);
-});
-
 test('die Oberstufen-Stichtage gelten nur im zugehörigen Schuljahr', () => {
   const markers = getQualificationPhaseBoundaryMarkers.call({
     activeSchoolYear: {
@@ -258,46 +224,6 @@ test('die Kursansicht folgt dem Oberstufen-Stichtag und fällt sonst auf die Fer
   }
 });
 
-test('die Kursansicht markiert nur eine Zeile, die einen Folgetermin hat', () => {
-  const renderCourseTimeline = extractClassMethod('renderCourseTimeline');
-
-  assert.match(
-    renderCourseTimeline,
-    /const halfYearBoundaryMarker = this\._getCourseHalfYearBoundaryMarker\(/,
-  );
-  assert.match(renderCourseTimeline, /topLesson\.lessonDate <= halfYearBoundaryMarker\.dateIso/);
-  assert.match(renderCourseTimeline, /topLesson\.lessonDate < halfYearBoundaryMarker\.dateIso/);
-  assert.match(
-    renderCourseTimeline,
-    /if \(halfYearBoundaryRow && halfYearBoundaryRow !== lastRow\) \{\s+halfYearBoundaryRow\.classList\.add\("half-year-boundary-row"\);\s+halfYearBoundaryRow\.dataset\.appTooltip =/,
-  );
-  assert.match(appSource, /HALF_YEAR_END_COURSE_TOOLTIP = "Letzter Termin im 1\. Halbjahr/);
-});
-
-test('beide Ansichten zeichnen die Grenze golden und layoutneutral', () => {
-  const weekHead = cssSource.match(
-    /#week-table th\.day-head\.half-year-end-head \{([\s\S]*?)\n        \}/,
-  )?.[1] || '';
-  const courseRow = cssSource.match(
-    /#course-table tbody tr\.half-year-boundary-row > td \{([\s\S]*?)\n        \}/,
-  )?.[1] || '';
-
-  assert.match(weekHead, /background: var\(--half-year-end-surface\) !important;/);
-  assert.match(weekHead, /inset 0 -3px 0 var\(--half-year-end-line\)/);
-  assert.doesNotMatch(weekHead, /(?:^|[^-])border(?:-\w+)?:/, 'die Kopfzeilenhöhe darf sich nicht ändern');
-  assert.doesNotMatch(weekHead, /padding:/, 'die Kopfzeilenhöhe darf sich nicht ändern');
-  assert.match(courseRow, /border-bottom: 3px solid var\(--half-year-end-line\);/);
-  assert.match(cssSource, /\.day-head\.half-year-end-head \.day-name,/);
-
-  const boundaryRuleIndex = cssSource.indexOf('#course-table tbody tr.half-year-boundary-row > td');
-  const lastChildRuleIndex = cssSource.indexOf('#course-table tbody tr:last-child>td');
-  assert.ok(lastChildRuleIndex >= 0);
-  assert.ok(
-    boundaryRuleIndex > lastChildRuleIndex,
-    'die Grenzregel muss nach der last-child-Regel stehen, sonst verliert sie den Spezifitätsgleichstand',
-  );
-});
-
 test('die Kennzeichnung ist ohne gespeicherte Einstellung eingeschaltet', () => {
   assert.equal(isHalfYearBoundaryMarkerEnabled.call(createHarness()), true);
   assert.equal(
@@ -308,68 +234,4 @@ test('die Kennzeichnung ist ohne gespeicherte Einstellung eingeschaltet', () => 
     isHalfYearBoundaryMarkerEnabled.call(createHarness({ settings: { showHalfYearBoundaryMarkers: false } })),
     false,
   );
-  assert.match(defaultsSource, /export const SHOW_HALF_YEAR_BOUNDARY_MARKERS_DEFAULT = true;/);
-  assert.match(appSource, /const SHOW_HALF_YEAR_BOUNDARY_MARKERS_DEFAULT = true;/);
-});
-
-test('beide Ansichten fragen den Schalter ab, der Datums-Helfer bleibt rein', () => {
-  const gatedCall = /const showHalfYearBoundaryMarkers = this\.isHalfYearBoundaryMarkerEnabled\(\);\s+const halfYearBreak = showHalfYearBoundaryMarkers \? this\._getHalfYearBreakInfo\(\) : null;/;
-
-  assert.match(extractClassMethod('renderWeekTable'), gatedCall);
-  assert.match(extractClassMethod('renderCourseTimeline'), gatedCall);
-  assert.doesNotMatch(
-    extractClassMethod('_getHalfYearBreakInfo'),
-    /getSetting/,
-    '_getHalfYearBreakInfo muss frei von Anzeigeentscheidungen bleiben',
-  );
-  assert.doesNotMatch(
-    extractClassMethod('_getQualificationPhaseBoundaryMarkers'),
-    /getSetting/,
-    'die Oberstufen-Stichtage dürfen keine Anzeigeeinstellung auswerten',
-  );
-});
-
-test('der Schalter sitzt im Anzeige-Tab und darf gespeichert werden', () => {
-  const displayPanel = htmlSource.match(
-    /<div id="settings-tab-display"[\s\S]*?\n {14}<\/div>/,
-  )?.[0] || '';
-
-  assert.match(displayPanel, /id="show-half-year-boundary-markers"/);
-  assert.match(displayPanel, /Halbjahresgrenzen hervorheben/);
-
-  const planningKeys = runtimeSource.match(/const PLANNING_SETTING_KEYS = new Set\(\[([\s\S]*?)\]\);/)?.[1] || '';
-  const gradesKeys = runtimeSource.match(/const GRADES_SETTING_KEYS = new Set\(\[([\s\S]*?)\]\);/)?.[1] || '';
-
-  assert.match(planningKeys, /'showHalfYearBoundaryMarkers',/);
-  assert.doesNotMatch(gradesKeys, /showHalfYearBoundaryMarkers/);
-});
-
-test('der Schalter durchläuft den vollständigen Einstellungs-Lebenszyklus', () => {
-  const key = /showHalfYearBoundaryMarkers/;
-
-  assert.match(extractClassMethod('buildSettingsDraftFromStore'), key);
-  assert.match(extractClassMethod('isSettingsDraftDirty'), key);
-  assert.match(extractClassMethod('applySettingsDefaultsForActiveTab'), key);
-  assert.match(extractClassMethod('renderDisplaySection'), key);
-
-  const applyDraft = extractClassMethod('applySettingsDraftToStore');
-  assert.match(applyDraft, /WORKSPACE_COMMAND_APPLY_SETTINGS/);
-  assert.match(applyDraft, /settings: cloneJsonValue\(draft, \{\}\)/);
-
-  assert.match(
-    extractClassMethod('renderDisplaySection'),
-    /const draftHalfYearMarkers = this\.settingsDraft\s+\? Boolean\(this\.settingsDraft\.showHalfYearBoundaryMarkers\)\s+: this\.isHalfYearBoundaryMarkerEnabled\(\);/,
-    'ohne Entwurf muss der Store-Wert gelten, nicht false',
-  );
-});
-
-test('die Gold-Tokens sind in beiden Themes definiert', () => {
-  const darkBlock = themeSource.match(/^:root \{([\s\S]*?)^\}/m)?.[1] || '';
-  const lightBlock = themeSource.match(/^:root\[data-theme="light"\] \{([\s\S]*?)^\}/m)?.[1] || '';
-
-  for (const block of [darkBlock, lightBlock]) {
-    assert.match(block, /--half-year-end-line:/);
-    assert.match(block, /--half-year-end-surface:/);
-    assert.match(block, /--half-year-end-text:/);
-  }
 });

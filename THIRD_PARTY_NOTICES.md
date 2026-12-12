@@ -1,6 +1,6 @@
 # Third-Party Notices
 
-Teachhelper vendors the following third-party libraries and OCR language data for offline use.
+TeachHelper uses the following third-party libraries, OCR language data, and statistical sources for offline features.
 
 Integrity hashes and update metadata are tracked in `vendor-manifest.json`.
 
@@ -110,3 +110,7 @@ Integrity hashes and update metadata are tracked in `vendor-manifest.json`.
 - Upstream NOTICE: none published in the npm package.
 
 OCR assets are loaded exclusively from local URLs and included in the deferred offline cache. Updating OCR requires refreshing all manifest hashes and checking recognition with networking disabled. User images and OCR results are never included in these caches.
+
+## First-name statistics for seating plans
+
+TeachHelper uses 500 first names selected from the national first-name statistics for birth years 2008–2020. The selection supports optional suggestions in the seating plan. [Source: Insee, Fichier des prénoms, published 2025-07-09](https://www.insee.fr/fr/statistiques/8894961). [Open Licence 2.0](https://www.etalab.gouv.fr/licence-ouverte-open-licence).

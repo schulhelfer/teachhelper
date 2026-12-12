@@ -55,6 +55,16 @@ test('tab transitions settle rapid and overflow navigation on the latest request
     const indicator = document.querySelector('.tab-indicator');
     const trigger = document.getElementById('more-tools-trigger');
     const menu = document.getElementById('more-tools-menu');
+    const label = (button) => {
+      const copy = button.cloneNode(true);
+      copy.querySelectorAll('[aria-hidden="true"], [hidden]').forEach((element) => element.remove());
+      return copy.textContent.replace(/\s+/g, ' ').trim();
+    };
+    const tools = [...nav.querySelectorAll('.tab-button[data-tab-target]')]
+      .filter(({ dataset }) => !['grades', 'planning'].includes(dataset.tabTarget))
+      .map((button) => [button.dataset.tabTarget, label(button)]);
+    const overflowTools = [...menu.querySelectorAll('[data-more-tools-target]')]
+      .map((button) => [button.dataset.moreToolsTarget, label(button)]);
     const planningButton = document.getElementById('tab-planning');
     const duplicateCheckButton = document.getElementById('tab-duplicate-check');
     const qrMenuItem = menu.querySelector('[data-more-tools-target="qr"]');
@@ -126,9 +136,11 @@ test('tab transitions settle rapid and overflow navigation on the latest request
       indicatorMatches: indicatorMatches(trigger),
     };
 
-    return { rapid, repeated, overflow };
+    return { rapid, repeated, overflow, tools, overflowTools };
   }, { token: Date.now() });
 
+  assert.ok(result.tools.length > 0);
+  assert.deepEqual(result.overflowTools, result.tools);
   assert.deepEqual(result.rapid, {
     activeTab: 'duplicate-check',
     appClass: true,

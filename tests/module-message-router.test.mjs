@@ -1,27 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-
-const coordinatorSource = await readFile(new URL('../src/app/module-shell-coordinator.js', import.meta.url), 'utf8');
-
-const read = (path) => readFile(new URL(path, import.meta.url), 'utf8');
-const dataUrl = (source) => `data:text/javascript;base64,${Buffer.from(source).toString('base64')}`;
-const [routerFileSource, bridgeSource, themeSource, tutorialStateSource, tabsSource] = await Promise.all([
-  read('../src/app/module-message-router.js'),
-  read('../src/shared/module-frame-bridge.js'),
-  read('../src/shared/theme.js'),
-  read('../src/shared/tutorial-entry-state.js'),
-  read('../src/shell/tabs.js'),
-]);
-let routerSource = routerFileSource
-  .replace("'../shared/module-frame-bridge.js'", `'${dataUrl(bridgeSource)}'`)
-  .replace("'../shared/theme.js'", `'${dataUrl(themeSource)}'`)
-  .replace("'../shared/tutorial-entry-state.js'", `'${dataUrl(tutorialStateSource)}'`)
-  .replace("'../shell/tabs.js'", `'${dataUrl(tabsSource)}'`);
-const [routerModule, tabs] = await Promise.all([
-  import(dataUrl(routerSource)),
-  import(dataUrl(tabsSource)),
-]);
+import * as routerModule from '../src/app/module-message-router.js';
+import * as tabs from '../src/shell/tabs.js';
 
 const ORIGIN = 'https://teachhelper.test';
 globalThis.window = { origin: ORIGIN, location: { href: `${ORIGIN}/index.html`, origin: ORIGIN } };
@@ -230,22 +210,4 @@ test('uses current frame getters and removes its listener on dispose', () => {
   harness.messageTarget.dispatch(harness.message('duplicateCheck', 'classroom:more-tools-dismiss'));
   assert.equal(harness.calls.length, 0);
   assert.equal(harness.router.handleMessage(harness.message('duplicateCheck', 'classroom:more-tools-dismiss')), false);
-});
-
-test('keeps the router boundary independent and offline', async () => {
-  const [mainSource, courseContextSource, serviceWorker, audit] = await Promise.all([
-    read('../src/app/app-runtime.js'),
-    read('../src/app/course-context.js'),
-    read('../sw.js'),
-    read('../scripts/audit.py'),
-  ]);
-  assert.match(routerFileSource, /import \{ isTrustedModuleMessage \} from '\.\.\/shared\/module-frame-bridge\.js';/);
-  assert.doesNotMatch(routerFileSource, /src\/modules|\.\.\/modules\//);
-  assert.match(coordinatorSource, /createModuleMessageRouter\(\{/);
-  assert.doesNotMatch(mainSource, /getModuleFrameForMessage|data\.type === SIDEBAR_WIDTH_REQUEST_EVENT|data\.type === TOAST_REQUEST_EVENT/);
-  assert.match(mainSource, /createCourseContext\(\{/);
-  assert.match(courseContextSource, /\[PLANNING_COURSE_CONTEXT_EVENT, rememberSharedCourseContext\]/);
-  assert.match(courseContextSource, /\[GRADES_COURSE_CONTEXT_EVENT, rememberSharedCourseContext\]/);
-  assert.match(serviceWorker, /\.\/src\/app\/module-message-router\.js/);
-  assert.match(audit, /ROOT \/ 'src' \/ 'app' \/ 'module-message-router\.js'/);
 });

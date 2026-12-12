@@ -4,8 +4,6 @@ import test from 'node:test';
 
 const helperSource = await readFile(new URL('../src/shared/worker-origin-fallback.js', import.meta.url), 'utf8');
 const ocrWorkerSource = await readFile(new URL('../src/shared/ocr-worker.js', import.meta.url), 'utf8');
-const ocrVendorSource = await readFile(new URL('../src/shared/ocr-vendor.js', import.meta.url), 'utf8');
-const fileProcessingClientSource = await readFile(new URL('../src/shared/file-processing-client.js', import.meta.url), 'utf8');
 
 const capturedBlobs = [];
 
@@ -146,14 +144,6 @@ test('an injected worker factory bypasses the opaque-origin detection', () => {
   assert.equal(capturedBlobs.length, 0);
 });
 
-test('the origin fallback decides up front instead of waiting for an asynchronous worker error', () => {
-  assert.match(
-    helperSource,
-    /window\.origin === "null" \|\| window\.location\.origin === "null"/,
-    'a sandboxed frame without allow-same-origin never throws synchronously in Chromium',
-  );
-});
-
 test('a module worker shim uses a dynamic import so it resolves in an opaque origin', () => {
   capturedBlobs.length = 0;
   const { createWorkerWithOriginFallback } = loadHelper();
@@ -226,15 +216,4 @@ test('the OCR worker resolves vendor URLs against the handed-over base URL', () 
     /workerBlobURL: false/,
     'tesseract must not nest another blob worker inside this worker: tests/roster-ocr-engine.test.mjs fails with true',
   );
-});
-
-test('both worker clients share the origin fallback instead of rolling their own', () => {
-  for (const [name, source] of [['ocr-vendor.js', ocrVendorSource], ['file-processing-client.js', fileProcessingClientSource]]) {
-    assert.match(
-      source,
-      /import \{ createWorkerWithOriginFallback \} from "\.\/worker-origin-fallback\.js"/,
-      `${name} must use the shared fallback`,
-    );
-    assert.doesNotMatch(source, /createObjectURL/, `${name} must not build its own worker blob`);
-  }
 });

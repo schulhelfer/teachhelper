@@ -4,7 +4,7 @@ import { existsSync } from 'node:fs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join, resolve, sep } from 'node:path';
-import { once } from 'node:events';
+import { on, once } from 'node:events';
 import { fileURLToPath } from 'node:url';
 
 function findBrowserBinary() {
@@ -137,7 +137,24 @@ export async function openDomBrowser(t, options = {}) {
     await setViewport(options.viewport);
   }
   const origin = `http://127.0.0.1:${server.address().port}`;
-  await command('Page.navigate', { url: origin }, sessionId);
+  await command('Page.setLifecycleEventsEnabled', { enabled: true }, sessionId);
+  const pageMessages = on(socket, 'message', { signal: AbortSignal.timeout(20000) });
+  try {
+    const { errorText, frameId, loaderId } = await command('Page.navigate', { url: origin }, sessionId);
+    if (errorText || !loaderId) {
+      throw new Error(`Could not navigate to ${origin}: ${errorText || 'no document loader'}`);
+    }
+    for await (const [message] of pageMessages) {
+      const event = JSON.parse(message.data);
+      if (event.sessionId === sessionId && event.method === 'Page.lifecycleEvent'
+          && event.params.frameId === frameId && event.params.loaderId === loaderId && event.params.name === 'load') {
+        break;
+      }
+    }
+  } finally {
+    await pageMessages.return();
+  }
+  await command('Page.setLifecycleEventsEnabled', { enabled: false }, sessionId);
   async function evaluate(fn, argument) {
     const result = await command('Runtime.evaluate', {
       expression: `(${fn.toString()})(${JSON.stringify(argument)})`,

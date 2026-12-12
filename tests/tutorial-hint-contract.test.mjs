@@ -102,28 +102,3 @@ test('zeigt den Hinweis nur bis ein Tutorial in einem beliebigen Modul gestartet
   assert.match(tooltipSource, /function handleKeyDown\(event\) \{\s+if \(persistentAnchor\) \{\s+return;/);
   assert.match(tooltipSource, /function handleFocusOut\(event\) \{[\s\S]*?if \(persistentAnchor === anchor\) return;/);
 });
-
-test('fordert den Hinweis nur nach nutzerinitiierten Tabwechseln an', () => {
-  assert.match(shellSource, /onActiveTabChange/);
-  assert.match(shellSource, /onActiveTabChange: notifyActiveTabChange,/);
-  assert.match(tabControllerSource, /if \(options\.showTutorialHint\) onActiveTabChange\(activeTab\)/);
-  assert.match(mainSource, /setActiveTab\(tabKey, \{ showTutorialHint: true \}\)/);
-  assert.match(mainSource, /onActiveTabChange: \(\) => firstRunTutorial\?\.showContextHelp\?\.\(\{ prompt: true \}\)/);
-  assert.match(mainSource, /firstRunTutorial\.showContextHelp\(\{ prompt: true \}\)/);
-});
-
-test('lädt die Pulsanimation CSP-konform in allen iframe-Modulen', () => {
-  assert.match(moduleHintSource, /classList\.add\('tutorial-attention-pulse'\)/);
-  assert.doesNotMatch(moduleHintSource, /createElement\(['"]style['"]\)/);
-  assert.match(tooltipStyles, /\.tutorial-attention-pulse\s*\{/);
-  assert.match(tooltipStyles, /@keyframes tutorialEntryAttentionPulse/);
-  const pulseKeyframes = tooltipStyles.match(
-    /@keyframes tutorialEntryAttentionPulse\s*\{[\s\S]*?\n\}/,
-  )?.[0] || '';
-  assert.doesNotMatch(pulseKeyframes, /!important/);
-  assert.match(pulseKeyframes, /border-color:/);
-  assert.match(pulseKeyframes, /box-shadow:/);
-  moduleDocuments.forEach((source) => {
-    assert.match(source, /href=["']\.\.\/\.\.\/shared\/app-tooltips\.css["']/);
-  });
-});

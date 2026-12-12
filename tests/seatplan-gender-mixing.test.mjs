@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { runInNewContext } from 'node:vm';
+import { openDomBrowser } from './helpers/dom-browser.mjs';
 
-const [appSource, htmlSource, cssSource] = await Promise.all([
+const [appSource, genderNamesSource] = await Promise.all([
   readFile(new URL('../src/modules/seatplan/app.js', import.meta.url), 'utf8'),
-  readFile(new URL('../src/modules/seatplan/app.html', import.meta.url), 'utf8'),
-  readFile(new URL('../src/modules/seatplan/app.css', import.meta.url), 'utf8'),
+  readFile(new URL('../src/modules/seatplan/gender-names.js', import.meta.url), 'utf8'),
 ]);
 
 function extractFunction(source, name) {
@@ -82,17 +83,66 @@ function mapFromRows(rows) {
   };
 }
 
-test('MW-Dialog bietet einen gemeinsamen Slider für den Grad der Durchmischung', () => {
-  assert.match(htmlSource, /id="preferences-gender-mixing"[^>]*type="range"[^>]*min="0"[^>]*max="6"[^>]*value="0"/);
-  assert.match(htmlSource, /Grad der Durchmischung/);
-  assert.match(htmlSource, /preferences-gender-mixing-endpoints"[^>]*><span>Egal<\/span><span>Zwingend<\/span>/);
-  assert.doesNotMatch(htmlSource, /name="gender-mode"/);
-  assert.doesNotMatch(htmlSource, /preferences-gender-mix-weight/);
-  assert.match(htmlSource, /<div class="preferences-table-wrap"[\s\S]*?<section class="preferences-gender-settings"[\s\S]*?id="preferences-guess-gender"/);
-  assert.match(cssSource, /\.preferences-gender-settings\s*\{[\s\S]*?width:\s*fit-content;[\s\S]*?max-width:\s*100%;/);
-  assert.match(cssSource, /\.preferences-gender-mixing\s*\{[\s\S]*?display:\s*grid;/);
-  assert.match(appSource, /genderMode: normalizeGenderMode\(state\.conditions\?\.genderMode\)/);
-  assert.match(appSource, /genderMixWeight: normalizeGenderMixWeight\(state\.conditions\?\.genderMixWeight\)/);
+test('Vornamenslisten sind sortiert und enthalten keine doppelten Einträge', () => {
+  const context = {};
+  runInNewContext(genderNamesSource, context);
+  for (const names of Object.values(context.SEATPLAN_GENDER_GIVEN_NAMES)) {
+    assert.deepEqual(Array.from(names), Array.from(new Set(names)).sort());
+  }
+});
+
+test('Geschlecht vermuten ergänzt im Sitzplan nur leere und eindeutig zuordenbare Vorschläge', { timeout: 60000 }, async (t) => {
+  const evaluate = await openDomBrowser(t);
+  const result = await evaluate(async () => {
+    const frame = document.createElement('iframe');
+    frame.src = '/src/modules/seatplan/app.html';
+    const loaded = new Promise((resolve) => frame.addEventListener('load', resolve, { once: true }));
+    document.body.append(frame);
+    await loaded;
+
+    const { contentDocument: doc, contentWindow: view } = frame;
+    const students = [
+      { id: 'accent', first: 'Énora' },
+      { id: 'upper', first: '  HAROUN  ' },
+      { id: 'compound', first: 'Énora-Paul' },
+      { id: 'ambiguous', first: 'Aimé' },
+      { id: 'unknown', first: 'Zzzzzzzz' },
+      { id: 'preset', first: 'Énora', genderPref: 'd' },
+    ];
+    const plan = { grid: { rows: 2, cols: 3 }, seats: { '1-1': null }, students };
+    const transfer = new view.DataTransfer();
+    transfer.items.add(new view.File([JSON.stringify(plan)], 'Testplan.json'));
+    const input = doc.getElementById('import-plan-file');
+    input.files = transfer.files;
+    input.dispatchEvent(new view.Event('change'));
+    const deadline = performance.now() + 5000;
+    while (input.files.length && performance.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    if (input.files.length) throw new Error('Test plan import did not finish');
+
+    doc.getElementById('seat-preferences').click();
+    doc.getElementById('preferences-guess-gender').click();
+    const dialog = doc.getElementById('preferences-dialog');
+    const choices = students.map(({ id }) => (
+      dialog.querySelector(`input[data-student-id="${id}"][data-gender-choice]:checked`)?.dataset.genderChoice ?? null
+    ));
+    const slider = doc.getElementById('preferences-gender-mixing');
+    const initial = slider.value;
+    slider.value = slider.max;
+    slider.dispatchEvent(new view.Event('input'));
+    return {
+      open: dialog.open,
+      choices,
+      slider: [slider.type, slider.min, slider.max, slider.step, initial],
+      strongestMixing: slider.getAttribute('aria-valuetext'),
+    };
+  });
+
+  assert.equal(result.open, true);
+  assert.deepEqual(result.choices, ['w', 'm', 'w', null, null, 'd']);
+  assert.deepEqual(result.slider, ['range', '0', '6', '1', '0']);
+  assert.equal(result.strongestMixing, 'Zwingend');
 });
 
 test('Slider-Stufen bleiben zu bestehenden Geschlechtereinstellungen kompatibel', () => {

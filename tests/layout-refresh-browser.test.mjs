@@ -12,6 +12,14 @@ for (const config of cases) {
     const evaluate = await openDomBrowser(t, { viewport: config.viewport });
     const result = await evaluate(async ({ token, ios }) => {
       const wait = (delay = 0) => new Promise(done => window.setTimeout(done, delay));
+      const waitFor = async (condition, description) => {
+        const deadline = performance.now() + 5000;
+        while (!condition()) {
+          if (performance.now() >= deadline) throw new Error(`Timed out waiting for ${description}`);
+          await wait(25);
+        }
+      };
+      const waitForLayout = () => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
       if (ios) {
         Object.defineProperty(navigator, 'userAgent', { configurable: true, value: 'Mozilla/5.0 (iPhone)' });
         Object.defineProperty(navigator, 'platform', { configurable: true, value: 'MacIntel' });
@@ -30,6 +38,8 @@ for (const config of cases) {
       document.head.append(style);
       document.body.replaceChildren(...fixture.body.childNodes);
       await import(`/src/main.js?layout-refresh-browser=${token}`);
+      const app = document.getElementById('app');
+      await waitFor(() => app.classList.contains('app-js-ready'), 'app startup');
       const csv = [
         ';Nachname;Vorname',
         ';Adler;Anna',
@@ -44,15 +54,28 @@ for (const config of cases) {
       const csvInput = document.getElementById('csv');
       csvInput.files = transfer.files;
       csvInput.dispatchEvent(new Event('change', { bubbles: true }));
-      await wait(120);
-      if (document.getElementById('pwa-install-dialog')?.open) {
+      await waitFor(() => document.getElementById('csv-status').textContent === 'Layout', 'the CSV import');
+      const installDialog = document.getElementById('pwa-install-dialog');
+      if (installDialog?.open) {
         document.getElementById('pwa-install-dialog-later')?.click();
-        await wait(20);
+        await waitFor(() => !installDialog.open, 'the install dialog to close');
       }
 
       const activate = async (tab) => {
         document.getElementById(`tab-${tab}`).click();
-        await wait(520);
+        await waitFor(
+          () => app.classList.contains(`app-tab-${tab}`) && !app.classList.contains('is-tab-switching'),
+          `${tab} tab activation`,
+        );
+        await waitForLayout();
+      };
+      const waitForChrome = async (collapsed) => {
+        await waitFor(
+          () => app.classList.contains('chrome-collapsed') === collapsed
+            && !app.matches('.is-collapsing, .is-expanding, .is-chrome-layout-settling'),
+          collapsed ? 'the shell to collapse' : 'the shell to expand',
+        );
+        await waitForLayout();
       };
       const triggerResize = async () => {
         window.dispatchEvent(new Event('resize'));
@@ -62,7 +85,6 @@ for (const config of cases) {
       const chromeStates = [];
       const cycleChrome = async (readMetric) => {
         const expanded = readMetric();
-        const app = document.getElementById('app');
         const header = document.querySelector('.app-header');
         const tabNav = document.querySelector('.tab-nav');
         const sidebar = document.querySelector('.side');
@@ -70,7 +92,7 @@ for (const config of cases) {
         const overlayToggle = document.getElementById('toggle-chrome-overlay');
         headerToggle.focus();
         headerToggle.click();
-        await wait(720);
+        await waitForChrome(true);
         const collapsed = readMetric();
         const collapsedChrome = {
           appCollapsed: app.classList.contains('chrome-collapsed'),
@@ -84,7 +106,7 @@ for (const config of cases) {
           activeElementId: document.activeElement?.id || '',
         };
         overlayToggle.click();
-        await wait(720);
+        await waitForChrome(false);
         const expandedChrome = {
           appCollapsed: app.classList.contains('chrome-collapsed'),
           headerHidden: header.hidden,

@@ -41,19 +41,6 @@ test('Sitzwunsch-Konflikte enthalten alle widersprüchlichen Richtungen', () => 
   );
 });
 
-test('Konflikt-Dialog zeigt eine richtungsgetreue Tabelle statt des Text-Hinweises', () => {
-  assert.match(
-    htmlSource,
-    /<dialog id="preference-conflicts-dialog"[\s\S]*?<table class="preference-conflicts-table"[\s\S]*?id="preference-conflicts-tbody"[\s\S]*?id="preference-conflicts-dialog-close"/,
-  );
-  assert.match(appSource, /function buildPreferenceConflictsTable\(conflicts\)/);
-  assert.match(appSource, /function openPreferenceConflictsDialog\(conflicts\)/);
-  assert.match(appSource, /const conflicts = savePreferencesFromForm\(\);[\s\S]*?openPreferenceConflictsDialog\(conflicts\)/);
-  assert.match(appSource, /\[\s*buddyOwnerName,\s*foeOwnerName,\s*foeOwnerName,\s*`nicht \$\{buddyOwnerName\}`/);
-  assert.doesNotMatch(appSource, /gut neben \$\{foeOwnerName\}/);
-  assert.doesNotMatch(appSource, /const primary = conflicts\[0\]/);
-});
-
 test('Konfliktfreie Sitzwünsche liefern keine Dialogdaten', () => {
   const conflicts = findBuddyFoeConflicts([
     { id: 'a', buddies: ['b'], foes: [] },

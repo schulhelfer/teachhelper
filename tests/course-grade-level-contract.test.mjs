@@ -1,20 +1,7 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-
-const persistenceSource = await readFile(new URL('../src/modules/workspace/workspace-persistence.js', import.meta.url), 'utf8');
-
-const [schoolDataSource, storeSource, runtimeSource, planningSource, planningHtml, gradesSource, gradesHtml] = await Promise.all([
-  readFile(new URL('../src/shared/school-data/index.js', import.meta.url), 'utf8'),
-  readFile(new URL('../src/modules/workspace/store.js', import.meta.url), 'utf8'),
-  readFile(new URL('../src/modules/workspace/runtime.js', import.meta.url), 'utf8'),
-  readFile(new URL('../src/modules/planning/app.js', import.meta.url), 'utf8'),
-  readFile(new URL('../src/modules/planning/app.html', import.meta.url), 'utf8'),
-  readFile(new URL('../src/modules/grades/app.js', import.meta.url), 'utf8'),
-  readFile(new URL('../src/modules/grades/app.html', import.meta.url), 'utf8'),
-]);
-
-const schoolData = await import(`data:text/javascript;base64,${Buffer.from(schoolDataSource).toString('base64')}`);
+import * as schoolData from '../src/shared/school-data/index.js';
+import { WorkspaceStore } from '../src/modules/workspace/store.js';
 
 test('Kursjahrgänge werden für neue und alte Datenbanken sicher normalisiert', () => {
   const normalized = schoolData.normalizePublicSchoolData({
@@ -22,7 +9,7 @@ test('Kursjahrgänge werden für neue und alte Datenbanken sicher normalisiert',
       { id: 1, schoolYearId: 1, name: 'Altbestand' },
       { id: 2, schoolYearId: 1, name: '8a', gradeLevel: '8' },
       { id: 3, schoolYearId: 1, name: 'Ungültig', gradeLevel: 14 },
-      { id: 4, schoolYearId: 1, name: 'Termin', gradeLevel: 11, noLesson: true },
+      { id: 4, schoolYearId: 1, name: 'Termin', gradeLevel: 11, subject: 'Mathematik', noLesson: true },
     ],
   });
 
@@ -31,50 +18,25 @@ test('Kursjahrgänge werden für neue und alte Datenbanken sicher normalisiert',
   assert.equal(normalized.courses[1].gradeLevel, 8);
   assert.equal(normalized.courses[2].gradeLevel, null);
   assert.equal(normalized.courses[3].gradeLevel, null);
+  assert.equal(normalized.courses[3].subject, '');
   assert.equal(schoolData.normalizeCourseGradeLevel(5), 5);
   assert.equal(schoolData.normalizeCourseGradeLevel(13), 13);
   assert.equal(schoolData.normalizeCourseGradeLevel(4), null);
   assert.equal(schoolData.normalizeCourseGradeLevel(13.5), null);
 });
 
-test('Store und Workspace speichern den Jahrgang und leeren ihn für Termine ohne Unterricht', () => {
-  assert.match(storeSource, /createCourse\([^\n]*subject = "", gradeLevel = null\)/);
-  assert.match(storeSource, /updateCourse\([^\n]*subject = undefined, gradeLevel = undefined\)/);
-  assert.match(storeSource, /gradeLevel: cleanGradeLevel,/);
-  assert.match(storeSource, /course\.gradeLevel = courseNoLesson\s*\? null/);
-  assert.match(storeSource, /course\.gradeLevel = isNoLesson \? null : normalizeCourseGradeLevel\(course\.gradeLevel\);/);
-  assert.match(persistenceSource, /gradeLevel: Number\.isInteger\(Number\(course\.gradeLevel\)\) \? Number\(course\.gradeLevel\) : null,/);
-  assert.match(runtimeSource, /payload\.subject, payload\.gradeLevel/);
-  assert.match(runtimeSource, /value\('subject', current\.subject\), value\('gradeLevel', current\.gradeLevel\)/);
-});
+test('the store saves course metadata and clears it for events without lessons', () => {
+  const store = new WorkspaceStore();
+  const { id: yearId } = store.getActiveSchoolYear();
+  const courseId = store.createCourse(yearId, 'Testkurs', null, false, false, 'Mathematik', 8);
+  const eventId = store.createCourse(yearId, 'Testtermin', null, true, false, 'Mathematik', 8);
+  const metadata = (id) => {
+    const { subject, gradeLevel } = store.listCourses(yearId).find((course) => course.id === id);
+    return { subject, gradeLevel };
+  };
 
-for (const [moduleName, source, html, gradeLevelControl] of [
-  ['Planung', planningSource, planningHtml, 'datalist'],
-  ['Notenverwaltung', gradesSource, gradesHtml, 'select'],
-]) {
-  test(`${moduleName} bietet Jahrgang im Kursdialog und Kontextmenü an`, () => {
-    assert.match(html, /id="course-dialog-grade-level-row"[\s\S]*?id="course-dialog-grade-level"/);
-    if (gradeLevelControl === 'datalist') {
-      assert.match(html, /<input id="course-dialog-grade-level" type="text" inputmode="numeric"[\s\S]*?placeholder="Keine Angabe" list="course-grade-level-options">/);
-      assert.match(html, /<datalist id="course-grade-level-options">[\s\S]*?<option value="5"><\/option>[\s\S]*?<option value="13"><\/option>[\s\S]*?<\/datalist>/);
-    } else {
-      assert.match(html, /<select id="course-dialog-grade-level">[\s\S]*?<option value="">Keine Angabe<\/option>[\s\S]*?<option value="5">5<\/option>[\s\S]*?<option value="13">13<\/option>/);
-    }
-    assert.match(source, /courseDialogGradeLevel: document\.querySelector\("#course-dialog-grade-level"\)/);
-    assert.match(source, /async openCourseGradeLevelDialog\(courseId\)/);
-    assert.match(source, /label: "Jahrgang ändern"/);
-    assert.match(source, /disabled: Boolean\(course\.noLesson\),[\s\S]*?await this\.openCourseGradeLevelDialog\(id\)/);
-    if (gradeLevelControl === 'datalist') {
-      assert.match(source, /const normalizedNextGradeLevel = normalizeCourseGradeLevel\(nextGradeLevel\);[\s\S]*?gradeLevel: normalizedNextGradeLevel/);
-    } else {
-      assert.match(source, /gradeLevel: normalizeCourseGradeLevel\(nextGradeLevel\)/);
-    }
-  });
-}
-
-test('Kursdialoge reichen den Jahrgang beim Anlegen und Bearbeiten weiter', () => {
-  assert.match(planningSource, /const gradeLevelInput = String\(this\.refs\.courseDialogGradeLevel\?\.value \|\| ""\)\.trim\(\);\s*const gradeLevel = noLesson \? null : normalizeCourseGradeLevel\(gradeLevelInput\);/);
-  assert.match(planningSource, /name,\s*subject,\s*gradeLevel,\s*color,/);
-  assert.match(gradesSource, /const gradeLevel = noLesson \? null : normalizeCourseGradeLevel\(this\.refs\.courseDialogGradeLevel\?\.value\);/);
-  assert.match(gradesSource, /name, subject, gradeLevel, color, noLesson/);
+  assert.deepEqual(metadata(courseId), { subject: 'Mathematik', gradeLevel: 8 });
+  assert.deepEqual(metadata(eventId), { subject: '', gradeLevel: null });
+  assert.equal(store.updateCourse(yearId, courseId, 'Testkurs', null, true), true);
+  assert.deepEqual(metadata(courseId), { subject: '', gradeLevel: null });
 });

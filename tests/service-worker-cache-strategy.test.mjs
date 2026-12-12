@@ -6,18 +6,15 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
+import { createContext, runInContext } from 'node:vm';
+import { runFileProcessingTask } from '../src/shared/file-processing-client.js';
 
-const serviceWorkerSource = await readFile(new URL('../sw.js', import.meta.url), 'utf8');
+const [serviceWorkerSource, appVersionSource] = await Promise.all([
+  readFile(new URL('../sw.js', import.meta.url), 'utf8'),
+  readFile(new URL('../src/shared/app-version.js', import.meta.url), 'utf8'),
+]);
 const hookPath = fileURLToPath(new URL('../scripts/pre-commit-checks.sh', import.meta.url));
 const rootPath = fileURLToPath(new URL('..', import.meta.url));
-const fileGuardsSource = await readFile(new URL('../src/shared/file-guards.js', import.meta.url), 'utf8');
-const fileGuardsUrl = `data:text/javascript;base64,${Buffer.from(fileGuardsSource).toString('base64')}`;
-const fileProcessingClientUrl = new URL('../src/shared/file-processing-client.js', import.meta.url);
-const fileProcessingClientSource = (await readFile(fileProcessingClientUrl, 'utf8'))
-  .replace('"./file-guards.js"', JSON.stringify(fileGuardsUrl))
-  .replace('"./worker-origin-fallback.js"', JSON.stringify(new URL('../src/shared/worker-origin-fallback.js', import.meta.url).href))
-  .replaceAll('import.meta.url', JSON.stringify(fileProcessingClientUrl.href));
-const { runFileProcessingTask } = await import(`data:text/javascript;base64,${Buffer.from(fileProcessingClientSource).toString('base64')}`);
 const vendorManifest = JSON.parse(
   await readFile(new URL('../vendor-manifest.json', import.meta.url), 'utf8'),
 );
@@ -150,253 +147,169 @@ test('file-processing serializes heavy workers', async () => {
   assert.equal(await second, 'second');
 });
 
-function assetList(name) {
-  const match = serviceWorkerSource.match(
-    new RegExp(`\\bconst\\s+${name}\\s*=\\s*\\[([\\s\\S]*?)\\];`),
-  );
-  assert.ok(match, `service worker must declare ${name}`);
-  return [...match[1].matchAll(/'([^']+)'/g)].map((entry) => entry[1]);
+function createWorkerHarness(serve = (path) => path) {
+  const location = new URL('https://teachhelper.test/sw.js');
+  const listeners = new Map();
+  const cachesByName = new Map();
+  const requests = [];
+  const writes = [];
+  const timers = [];
+  let time = 0;
+  let claimed = false;
+  let preloadDisabled = false;
+
+  const requestUrl = (input) => new URL(typeof input === 'string' ? input : input.url, location.href);
+  const fetch = async (input, options) => {
+    const { pathname } = requestUrl(input);
+    requests.push({ path: pathname, cache: options?.cache ?? input.cache });
+    const response = new Response(await serve(pathname));
+    Object.defineProperty(response, 'type', { value: 'basic' });
+    return response;
+  };
+  const caches = {
+    async open(name) {
+      if (!cachesByName.has(name)) {
+        const responses = new Map();
+        const cache = {
+          async match(input, { ignoreSearch = false } = {}) {
+            const url = requestUrl(input);
+            if (ignoreSearch) url.search = '';
+            return responses.get(url.href)?.clone();
+          },
+          async put(input, response) {
+            const url = requestUrl(input);
+            writes.push(url.pathname);
+            responses.set(url.href, response.clone());
+          },
+          async add(input) { await cache.put(input, await fetch(input)); },
+        };
+        cachesByName.set(name, cache);
+      }
+      return cachesByName.get(name);
+    },
+    async keys() { return [...cachesByName.keys()]; },
+    async delete(name) { return cachesByName.delete(name); },
+    async match(input) {
+      for (const cache of cachesByName.values()) {
+        const response = await cache.match(input);
+        if (response) return response;
+      }
+      return undefined;
+    },
+  };
+  const context = createContext({
+    location, URL, caches, fetch,
+    Request: class extends Request {
+      constructor(input, options) { super(new URL(input, location.href), options); }
+    },
+    Date: class extends Date { static now() { return time; } },
+    setTimeout(callback, delay) { timers.push({ callback, at: time + delay }); },
+    clients: { async claim() { claimed = true; } },
+    registration: { navigationPreload: { async disable() { preloadDisabled = true; } } },
+    addEventListener(type, handler) { listeners.set(type, handler); },
+  });
+  context.self = context;
+  context.importScripts = () => runInContext(appVersionSource, context);
+  runInContext(serviceWorkerSource, context);
+
+  function dispatch(type, details) {
+    const pending = [];
+    let response;
+    listeners.get(type)({
+      ...details,
+      waitUntil: (promise) => pending.push(promise),
+      respondWith: (promise) => { response = promise; },
+    });
+    return { pending, response };
+  }
+  return {
+    requests, writes,
+    install: () => Promise.all(dispatch('install').pending),
+    activate: () => Promise.all(dispatch('activate').pending),
+    request(path, mode = 'same-origin') {
+      return dispatch('fetch', { request: { url: new URL(path, location.href).href, method: 'GET', mode } });
+    },
+    async advance(duration) {
+      time += duration;
+      const ready = timers.filter(({ at }) => at <= time);
+      timers.splice(0, timers.length, ...timers.filter(({ at }) => at > time));
+      ready.forEach(({ callback }) => callback());
+      await new Promise((resolve) => setImmediate(resolve));
+    },
+    activation: () => ({ claimed, preloadDisabled }),
+  };
 }
 
-test('serves static assets from the cache and revalidates them in the background', () => {
-  assert.match(
-    serviceWorkerSource,
-    /if \(isStaticAssetRequest\(request, url\)\) \{\s*event\.respondWith\(staleWhileRevalidate\(request, event\)\);\s*\}/,
-  );
-  assert.doesNotMatch(serviceWorkerSource, /isCodeAssetRequest/);
-  assert.doesNotMatch(serviceWorkerSource, /networkFirst\(request, \{ cacheMode: 'reload' \}\)/);
+test('install revalidates the full shell and rejects an incomplete cache', async () => {
+  const worker = createWorkerHarness();
+  await worker.install();
+  const installed = worker.requests.map(({ path }) => path);
+  for (const asset of ['/index.html', '/src/main.js', '/src/modules/planning/app.js', '/src/modules/grades/app.js']) {
+    assert.ok(installed.includes(asset), asset);
+  }
+  assert.equal(new Set(installed).size, installed.length);
+  assert.deepEqual(worker.writes.toSorted(), installed.toSorted());
+  assert.ok(worker.requests.every(({ cache }) => cache === 'no-cache'));
+  await worker.install();
+  assert.deepEqual(worker.requests.slice(installed.length).map(({ path }) => path).toSorted(), installed.toSorted());
+
+  const incomplete = createWorkerHarness((path) => {
+    if (path === '/src/main.js') throw new Error('test asset unavailable');
+    return path;
+  });
+  await assert.rejects(incomplete.install(), /test asset unavailable/);
+  assert.deepEqual(incomplete.writes, []);
 });
 
-test('background revalidation asks the server instead of trusting the HTTP cache', () => {
-  assert.match(
-    serviceWorkerSource,
-    /const networkPromise = fetch\(request, \{ cache: 'no-cache' \}\)/,
-  );
+test('installed assets and the navigation fallback work offline', async () => {
+  let online = true;
+  const worker = createWorkerHarness((path) => {
+    if (!online) throw new Error('offline');
+    return path;
+  });
+  await worker.install();
+  online = false;
+  const requestsBeforeFetch = worker.requests.length;
+  for (const asset of ['/src/main.js?old-tab=1', '/index.html?tab=grades']) {
+    const { response } = worker.request(asset);
+    assert.equal(await (await response).text(), asset.split('?')[0]);
+  }
+  assert.equal(worker.requests.length, requestsBeforeFetch);
+  const { response } = worker.request('/unknown-route', 'navigate');
+  assert.equal(await (await response).text(), '/index.html');
 });
 
-test('reads the runtime cache before the precache so refreshed files win', () => {
-  const matchCachedBody = serviceWorkerSource.match(
-    /async function matchCached\(request\) \{[\s\S]*?\n\}/,
-  );
-  assert.ok(matchCachedBody, 'service worker must declare matchCached');
-  assert.match(
-    matchCachedBody[0],
-    /caches\.open\(RUNTIME_NAME\)[\s\S]*?runtime\.match\(request\)[\s\S]*?caches\.open\(PRECACHE_NAME\)[\s\S]*?precache\.match\(request\)/,
-  );
-  assert.doesNotMatch(matchCachedBody[0], /ignoreSearch/);
-  assert.match(
-    serviceWorkerSource,
-    /async function staleWhileRevalidate[\s\S]*?const cached = await matchCached\(request\);/,
-  );
+test('an unpinned asset is served from the runtime cache while the next response is fetched', async () => {
+  let revision = 'first';
+  const worker = createWorkerHarness(() => revision);
+  const path = '/updated-asset.css';
+  assert.equal(await (await worker.request(path).response).text(), 'first');
+  revision = 'second';
+  const cached = worker.request(path);
+  assert.equal(await (await cached.response).text(), 'first');
+  await Promise.all(cached.pending);
+  assert.equal(await (await worker.request(path).response).text(), 'second');
+  assert.deepEqual(worker.requests, Array.from({ length: 3 }, () => ({ path, cache: 'no-cache' })));
 });
 
-test('files of this version are pinned to the versioned precache', () => {
-  assert.match(
-    serviceWorkerSource,
-    /const PINNED_ASSET_PATHS = new Set\(\s*\[\.\.\.APP_SHELL, \.\.\.DEFERRED_ASSETS\]/,
-  );
-  assert.match(
-    serviceWorkerSource,
-    /if \(isPinnedAsset\(url\)\) \{\s*event\.respondWith\(precacheFirst\(request, \{[\s\S]*?\}\)\);\s*return;\s*\}/,
-  );
+test('activation completes before optional assets are cached and a request resets the idle wait', async () => {
+  const worker = createWorkerHarness();
+  await worker.install();
+  const shellWrites = worker.writes.slice();
+  await worker.activate();
+  assert.deepEqual(worker.activation(), { claimed: true, preloadDisabled: true });
 
-  const fetchHandler = serviceWorkerSource.match(/addEventListener\('fetch'[\s\S]*$/);
-  assert.ok(fetchHandler, 'service worker must handle fetch');
-  assert.ok(
-    fetchHandler[0].indexOf('isPinnedAsset(url)') < fetchHandler[0].indexOf("request.mode === 'navigate'"),
-    'pinned files must be answered before the generic navigation and asset strategies',
-  );
+  await worker.advance(2000);
+  const activity = worker.request('/index.html', 'navigate');
+  await activity.response;
+  await worker.advance(1000);
+  assert.deepEqual(worker.writes, shellWrites);
+  await worker.advance(2000);
+  await Promise.all(activity.pending);
 
-  const precacheFirstBody = serviceWorkerSource.match(
-    /async function precacheFirst\([\s\S]*?\n\}/,
-  );
-  assert.ok(precacheFirstBody, 'service worker must declare precacheFirst');
-  assert.match(precacheFirstBody[0], /caches\.open\(PRECACHE_NAME\)/);
-  assert.match(
-    precacheFirstBody[0],
-    /precache\.match\(request, \{ ignoreSearch: true \}\)/,
-    'pinned assets with query strings must resolve to their precached version',
-  );
-  assert.doesNotMatch(
-    precacheFirstBody[0],
-    /putInRuntimeCache|staleWhileRevalidate/,
-    'pinned files must never be refreshed in place while the old version is running',
-  );
-});
-
-test('the app shell is served from the precache instead of the network on start', () => {
-  const fetchHandler = serviceWorkerSource.match(/addEventListener\('fetch'[\s\S]*$/);
-  assert.ok(fetchHandler, 'service worker must handle fetch');
-  assert.match(
-    fetchHandler[0],
-    /fallbackUrl: request\.mode === 'navigate' \? OFFLINE_FALLBACK_URL : null,/,
-  );
-
-  const activateBody = serviceWorkerSource.match(/addEventListener\('activate'[\s\S]*?\n\}\);/);
-  assert.ok(activateBody, 'service worker must handle activate');
-  assert.match(activateBody[0], /navigationPreload\.disable\(\)/);
-  assert.doesNotMatch(activateBody[0], /navigationPreload\.enable\(\)/);
-});
-
-test('unknown navigations still fall back to the network and the offline shell', () => {
-  assert.match(
-    serviceWorkerSource,
-    /if \(request\.mode === 'navigate'\) \{[\s\S]*?fallbackUrl: OFFLINE_FALLBACK_URL,[\s\S]*?cacheMode: 'no-cache',[\s\S]*?\}\)\);/,
-  );
-  assert.match(
-    serviceWorkerSource,
-    /const preloadResponse = preloadResponsePromise \? await preloadResponsePromise : null;/,
-  );
-});
-
-test('the service worker and app share the numeric app version', async () => {
-  assert.doesNotMatch(
-    serviceWorkerSource,
-    /^\s*import\s/m,
-    'sw.js must remain a classic service worker',
-  );
-  assert.match(
-    serviceWorkerSource,
-    /^importScripts\('\.\/src\/shared\/app-version\.js'\);\s+const APP_VERSION = String\(self\.TEACHHELPER_APP_VERSION \|\| 'dev'\);/m,
-  );
-
-  const [appVersionSource, htmlSource, bootstrapSource, mainSource] = await Promise.all([
-    readFile(new URL('../src/shared/app-version.js', import.meta.url), 'utf8'),
-    readFile(new URL('../index.html', import.meta.url), 'utf8'),
-    readFile(new URL('../src/app/bootstrap.js', import.meta.url), 'utf8'),
-    readFile(new URL('../src/main.js', import.meta.url), 'utf8'),
-  ]);
-  assert.match(
-    appVersionSource,
-    /globalThis\.TEACHHELPER_APP_VERSION\s*=\s*'\d+';/,
-    'app-version.js must provide the one shared numeric version',
-  );
-
-  const stampedVersion = serviceWorkerSource.match(/^const TEACHHELPER_APP_VERSION_STAMP = '(\d+)';\n/)?.[1];
-  assert.equal(
-    stampedVersion,
-    appVersionSource.match(/TEACHHELPER_APP_VERSION\s*=\s*'(\d+)'/)?.[1],
-    'sw.js must carry the current version stamp so its own bytes change with every release',
-  );
-  assert.match(htmlSource, /<script src="\.\/src\/shared\/app-version\.js"><\/script>\s*<script type="module" src="\.\/src\/app\/bootstrap\.js">/);
-  assert.match(bootstrapSource, /globalThis\.TEACHHELPER_APP_VERSION/);
-  assert.match(mainSource, /globalThis\.TEACHHELPER_APP_VERSION/);
-});
-
-test('the app version is stamped only after successful local checks', async () => {
-  const [hook, audit, stampScript] = await Promise.all([
-    readFile(new URL('../scripts/pre-commit-checks.sh', import.meta.url), 'utf8'),
-    readFile(new URL('../scripts/audit.py', import.meta.url), 'utf8'),
-    readFile(new URL('../scripts/stamp-app-version.mjs', import.meta.url), 'utf8'),
-  ]);
-  assert.match(hook, /node scripts\/stamp-app-version\.mjs/);
-  assert.doesNotMatch(hook, /sync-sw-version|check-version-bump/);
-  assert.match(hook, /node --test tests\/\*\.test\.mjs/);
-  assert.match(hook, /for python_test in tests\/\*\.test\.py/);
-  assert.ok(
-    hook.indexOf('node --test tests/*.test.mjs') < hook.indexOf('node scripts/stamp-app-version.mjs'),
-    'Node.js regression tests must pass before the generated app version is written',
-  );
-  assert.ok(
-    hook.indexOf('run_python_checks python3') < hook.indexOf('node scripts/stamp-app-version.mjs'),
-    'Python checks must pass before the generated app version is written',
-  );
-  assert.ok(
-    hook.indexOf('scripts/audit.py') < hook.indexOf('node scripts/stamp-app-version.mjs'),
-    'the PWA audit must pass before the generated app version is written',
-  );
-  assert.match(audit, /def check_service_worker_app_version\(\):/);
-  assert.match(audit, /service worker must import src\/shared\/app-version\.js before configuring caches/);
-  assert.match(stampScript, /git\('add', '--', appVersionPath\)/);
-  assert.match(stampScript, /BigInt\(appVersionMatch\[1\]\) \+ 1n/);
-  assert.match(stampScript, /git\('add', '--', serviceWorkerPath\)/);
-  assert.match(stampScript, /SERVICE_WORKER_VERSION_MARKER/);
-  assert.doesNotMatch(stampScript, /write-tree/);
-});
-
-test('an install never reuses an existing precache without revalidating it', () => {
-  const precacheBody = serviceWorkerSource.match(/async function preCacheAppShell\([\s\S]*?\n\}/);
-  assert.ok(precacheBody, 'service worker must declare preCacheAppShell');
-  assert.doesNotMatch(precacheBody[0], /cached\.every\(Boolean\)/);
-  assert.doesNotMatch(precacheBody[0], /cache\.add\(/);
-});
-
-test('the app shell is revalidated against the server on install instead of trusting the HTTP cache', () => {
-  const precacheBody = serviceWorkerSource.match(/async function preCacheAppShell\([\s\S]*?\n\}/);
-  assert.ok(precacheBody, 'service worker must declare preCacheAppShell');
-  assert.match(precacheBody[0], /new Request\(asset, \{ cache: 'no-cache' \}\)/);
-  assert.doesNotMatch(serviceWorkerSource, /\{ cache: 'reload' \}/);
-});
-
-test('a failed app shell asset aborts the install instead of activating a partial shell', () => {
-  const precacheBody = serviceWorkerSource.match(/async function preCacheAppShell\([\s\S]*?\n\}/);
-  assert.ok(precacheBody, 'service worker must declare preCacheAppShell');
-  assert.doesNotMatch(precacheBody[0], /allSettled/);
-  assert.match(precacheBody[0], /shouldCacheResponse\(response\)/);
-  assert.match(precacheBody[0], /throw new Error\(/);
-});
-
-test('heavy optional assets are precached after the start, not during install', () => {
-  const appShell = assetList('APP_SHELL');
-  const deferred = assetList('DEFERRED_ASSETS');
-
-  assert.ok(vendoredAssets.length > 0, 'the vendor manifest must list vendored files');
+  const deferredWrites = worker.writes.slice(shellWrites.length);
   for (const asset of [...vendoredAssets, './src/modules/seatplan/gender-names.js']) {
-    assert.ok(deferred.includes(asset), `${asset} must be deferred`);
-    assert.ok(!appShell.includes(asset), `${asset} must not block install`);
+    assert.ok(deferredWrites.includes(new URL(asset, 'https://teachhelper.test').pathname), asset);
   }
-
-  for (const asset of [
-    './index.html',
-    './src/shared/app-version.js',
-    './src/main.js',
-    './src/app/help-center.js',
-    './src/app/help-preview.js',
-    './src/app/help-visuals.js',
-    './src/app/shell-action-dialog.js',
-    './src/app/shell.css',
-    './src/app/shell/chrome-controller.js',
-    './src/app/shell/sidebar-resize.js',
-    './src/app/shell/tab-controller.js',
-    './src/app/shell/tab-nav-layout.js',
-    './src/app/shell/workspace-status.js',
-    './src/modules/planning/app.js',
-    './src/modules/grades/app.js',
-    './src/modules/grades/grade-calculations.js',
-  ]) {
-    assert.ok(appShell.includes(asset), `${asset} must stay in the app shell`);
-    assert.ok(!deferred.includes(asset), `${asset} must not be deferred`);
-  }
-
-  assert.equal(
-    appShell.filter((asset) => deferred.includes(asset)).length,
-    0,
-    'no asset may appear in both precache stages',
-  );
-  assert.equal(new Set(appShell).size, appShell.length, 'the app shell must not contain duplicate assets');
-  assert.equal(new Set(deferred).size, deferred.length, 'deferred assets must not contain duplicates');
-});
-
-test('deferred precaching waits for the app to go quiet', () => {
-  assert.match(
-    serviceWorkerSource,
-    /function ensureDeferredPrecache\(\) \{[\s\S]*?await waitForRequestIdle\(\);\s*await precacheDeferredAssets\(\);/,
-  );
-  assert.match(serviceWorkerSource, /lastRequestAt = Date\.now\(\);/);
-});
-
-test('deferred precaching never holds the activate event open', () => {
-  const activateBody = serviceWorkerSource.match(
-    /addEventListener\('activate'[\s\S]*?\n\}\);/,
-  );
-  assert.ok(activateBody, 'service worker must handle activate');
-  assert.doesNotMatch(activateBody[0], /await\s+ensureDeferredPrecache\(\)/);
-  assert.doesNotMatch(activateBody[0], /await\s+precacheDeferredAssets\(\)/);
-  assert.doesNotMatch(activateBody[0], /await\s+waitForRequestIdle\(\)/);
-  assert.match(activateBody[0], /void ensureDeferredPrecache\(\);/);
-
-  assert.match(
-    serviceWorkerSource,
-    /if \(!deferredPrecacheAttached\) \{\s*deferredPrecacheAttached = true;\s*event\.waitUntil\(ensureDeferredPrecache\(\)\);\s*\}/,
-  );
+  assert.equal(new Set(worker.writes).size, worker.writes.length);
 });

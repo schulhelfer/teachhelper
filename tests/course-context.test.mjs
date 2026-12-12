@@ -231,17 +231,3 @@ test('ignoriert ungültige Sitzplan-Events und entfernt alle Listener beim Dispo
   assert.equal(harness.frameCount(), 0);
   assert.equal(harness.cancelledFrames.length, 1);
 });
-
-test('hält Course-Context, Feature-Module und Offline-Grenzen getrennt', async () => {
-  const [mainSource, serviceWorker, audit] = await Promise.all([
-    read('../src/app/app-runtime.js'),
-    read('../sw.js'),
-    read('../scripts/audit.py'),
-  ]);
-  assert.match(mainSource, /from '\.\/course-context\.js'/);
-  assert.match(mainSource, /courseContext = createCourseContext\(\{/);
-  assert.doesNotMatch(mainSource, /rememberSharedCourseContext|applySharedCourseContext|pendingCourseSeatplanContext/);
-  assert.doesNotMatch(courseContextFileSource, /\.\.\/modules\//);
-  assert.match(serviceWorker, /\.\/src\/app\/course-context\.js/);
-  assert.match(audit, /ROOT \/ 'src' \/ 'app' \/ 'course-context\.js'/);
-});

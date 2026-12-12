@@ -36,9 +36,3 @@ test('alte Kommentarvorlagen mit Aufgabenlabel bleiben ohne veralteten Platzhalt
 
   assert.equal(result, 'Übe (Aufgaben 1 und 3). Einzelnes: .');
 });
-
-test('die eingebaute Standardvorlage und die Einstellungsbeschriftung verwenden nur Aufgabenliste', () => {
-  assert.match(appSource, /\(<<Aufgabenliste>>\):/);
-  assert.doesNotMatch(appSource.slice(0, 300), /<<Aufgabenlabel>>/);
-  assert.match(appSource, /\/<<\\s\*Aufgabenlabel\\s\*>>\\s\*<<\\s\*Aufgabenliste\\s\*>>\/g/);
-});

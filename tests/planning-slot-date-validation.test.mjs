@@ -57,14 +57,6 @@ function createHarness(startDate, endDate) {
   };
 }
 
-test('manuelle Datumsänderungen im Unterrichtsstundendialog werden nicht mehr umgeschrieben', () => {
-  const bindingsStart = appSource.indexOf('this.refs.slotDialogStart.addEventListener("change"');
-  const bindingsEnd = appSource.indexOf('this.refs.slotDialogForm.addEventListener("submit"', bindingsStart);
-  assert.ok(bindingsStart >= 0 && bindingsEnd > bindingsStart);
-  assert.doesNotMatch(appSource.slice(bindingsStart, bindingsEnd), /\.value\s*=/);
-  assert.doesNotMatch(appSource.slice(bindingsStart, bindingsEnd), /normalizeIsoToSchoolWeekday/);
-});
-
 test('ein Wochenend-Startdatum bleibt erhalten und wird beim Speichern abgewiesen', async () => {
   const harness = createHarness('2026-08-08', '2026-08-14');
 

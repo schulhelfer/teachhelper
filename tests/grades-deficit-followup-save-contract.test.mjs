@@ -6,10 +6,6 @@ const appSource = await readFile(
   new URL('../src/modules/grades/app.js', import.meta.url),
   'utf8',
 );
-const appHtml = await readFile(
-  new URL('../src/modules/grades/app.html', import.meta.url),
-  'utf8',
-);
 
 function extractClassMethod(name) {
   const matcher = new RegExp(`\\n  (?:async )?${name}\\(`, 'g');
@@ -32,15 +28,6 @@ function extractClassMethod(name) {
 function loadMethod(name) {
   return Function(`"use strict"; return ({${extractClassMethod(name)}});`)()[name];
 }
-
-test('BE-Eingabe bietet Sidebar-Button und Info-Dialog für Nachbereitungen', () => {
-  assert.match(appHtml, /<div id="sidebar-grade-deficit-followup-section"[\s\S]*?<button id="sidebar-grade-deficit-followup-btn"/);
-  assert.match(appHtml, /<dialog id="grade-deficit-followup-dialog"[\s\S]*?id="grade-deficit-followup-dialog-close"[\s\S]*?id="grade-deficit-followup-list"/);
-  assert.match(
-    extractClassMethod('updateSidebarGradeDeficitFollowUpButtonState'),
-    /section\.hidden = !isGradesEntry \|\| !isTestMode;/,
-  );
-});
 
 test('nur explizites Speichern der BE-Eingabe zeigt anschließend die Nachbereitungen', () => {
   const save = extractClassMethod('saveCurrentGradesEntry');

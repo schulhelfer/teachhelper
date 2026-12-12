@@ -267,13 +267,20 @@ test('Groups preserves touch movement, suggestion rules, locked assignments, and
   assert.equal(await bootGroups(evaluate, `touch-suggest-${Date.now()}`, { touch: true }), true);
   const result = await evaluate(async () => {
     const wait = (delay = 0) => new Promise(done => window.setTimeout(done, delay));
+    const waitFor = async (condition, message) => {
+      const deadline = performance.now() + 15000;
+      while (!condition()) {
+        if (performance.now() >= deadline) throw new Error(message);
+        await wait(25);
+      }
+    };
     const importPlan = async (plan) => {
       const transfer = new DataTransfer();
       transfer.items.add(new File([JSON.stringify(plan)], 'plan.json', { type: 'application/json' }));
       const input = document.getElementById('import-plan-file');
       input.files = transfer.files;
       input.dispatchEvent(new Event('change', { bubbles: true }));
-      await wait(120);
+      await waitFor(() => input.files.length === 0, 'Group plan import did not finish');
     };
 
     await importPlan({
@@ -331,14 +338,16 @@ test('Groups preserves touch movement, suggestion rules, locked assignments, and
 
     const suggest = document.getElementById('group-suggest');
     suggest.click();
-    const deadline = Date.now() + 15000;
-    while (suggest.hasAttribute('aria-busy') && Date.now() < deadline) {
-      await wait(100);
+    if (!suggest.hasAttribute('aria-busy')) {
+      const message = document.querySelector('#message-stack .message-body, #toast-stack .toast-body')?.textContent;
+      throw new Error(message || 'Group suggestion did not start');
     }
+    await waitFor(() => !suggest.hasAttribute('aria-busy'), 'Group suggestion did not finish');
     const suggested = [...document.querySelectorAll('#groups-grid .seat')].map(seat => ({
       locked: seat.classList.contains('locked'),
       members: [...seat.querySelectorAll('.seat-chip')].map(node => node.dataset.sid),
     }));
+    const suggestionMessage = document.querySelector('#message-stack .message-body')?.textContent;
     const expandedScale = document.getElementById('groups-grid').style.getPropertyValue('--group-fit-scale');
     document.getElementById('toggle-chrome').click();
     await wait(700);
@@ -349,7 +358,7 @@ test('Groups preserves touch movement, suggestion rules, locked assignments, and
     return {
       touchSeatMembers,
       suggested,
-      suggestionFinished: !suggest.hasAttribute('aria-busy'),
+      suggestionMessage,
       expandedScale,
       collapsedScale,
       collapsed: document.getElementById('app').classList.contains('chrome-collapsed'),
@@ -357,10 +366,9 @@ test('Groups preserves touch movement, suggestion rules, locked assignments, and
   });
 
   assert.deepEqual(result.touchSeatMembers, ['02']);
-  assert.equal(result.suggestionFinished, true);
   assert.deepEqual(result.suggested[0], { locked: true, members: ['01', '02'] });
   const freeGroups = result.suggested.slice(1).map(group => group.members.slice().sort()).sort();
-  assert.deepEqual(freeGroups, [['03', '04'], ['05', '06']]);
+  assert.deepEqual(freeGroups, [['03', '04'], ['05', '06']], result.suggestionMessage);
   assert.equal(result.collapsed, true);
   assert.ok(Number.parseFloat(result.expandedScale) > 0);
   assert.ok(Number.parseFloat(result.collapsedScale) > 0);

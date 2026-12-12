@@ -57,7 +57,7 @@ Alle Befehle im Repository-Root ausführen; erforderlich sind Node.js und Python
 
 - Lokal starten: VS Code Live Server mit den Einstellungen aus `.vscode/settings.json` (CORS-Header für opake Sandbox-Frames, kein injiziertes Inline-Skript wegen CSP).
 - Einzelne Regression: `node --test tests/workspace-owner-contract.test.mjs` (Datei passend zur Änderung wählen).
-- Gesamte JS-Suite: `node --test tests/*.test.mjs`; enthält Verhaltenstests und viele Quelltext-/HTML-Vertragstests.
+- Gesamte JS-Suite: `node --test tests/*.test.mjs`; enthält Funktions-, Struktur- und Browser-Tests.
 - Browser-Tests nutzen `tests/helpers/dom-browser.mjs`: Chrome/Chromium/Edge und Node mit globalem `WebSocket`; Browserpfad ggf. über `CHROME_BIN` setzen.
 - Statischer/PWA-Audit: `python3 scripts/audit.py`; prüft u. a. CSP, Assets, Vendor-Prüfsummen, verbotene APIs und Modulverträge.
 - Python-Regressionen: `sh -c 'for test_file in tests/*.test.py; do python3 "$test_file" || exit 1; done'`.
@@ -72,4 +72,4 @@ Alle Befehle im Repository-Root ausführen; erforderlich sind Node.js und Python
 - `modules/workspace/store.js` (~5.100) bündelt mehrere Domänen; `runtime.js` (~2.500) kombiniert Persistenz, Vault, Kurscache, Synchronisation und Backups.
 - `app/app-runtime.js` (~2.400) bleibt großer Shell-Orchestrator; `app/planning-seatplan-bridge.js` (~860) vermittelt weit mehr als Planung/Sitzplan.
 - Weiterer großer Einstiegspunkt: `modules/groups/app.js` (~2.700).
-- Bei Änderungen gezielt passende `tests/*contract.test.mjs` mitlesen: viele sichern konkrete Dateistrukturen, Ereignisnamen oder Codeformen ab.
+- Tests sichern beobachtbares Verhalten, Datenformate und Architekturgrenzen. Fachlogik wird am kleinsten nutzbaren Einstiegspunkt geprüft. Browser-Tests decken Abläufe ab, die DOM, Fokus, Layout oder Iframes benötigen. Interne Schreibweisen, CSS-Deklarationen und doppelte Prüfungen entfallen.

@@ -17,6 +17,17 @@ test('automatic locking clears focused grade UI and restores uncommitted dialogs
     const store = new WorkspaceStore();
     const runtime = new WorkspaceRuntime(store, { ephemeral: true, eventTarget: new EventTarget() });
     try {
+      const passwordFields = ['unlock-password', 'setup-password', 'change-current-password', 'change-password']
+        .map((name) => {
+          const field = document.getElementById(`grade-vault-${name}`);
+          return [field.form.id, field.autocomplete, field.minLength];
+        });
+      let weakPasswordRejected = false;
+      try {
+        await runtime.setupGradeVault('schwach');
+      } catch (error) {
+        weakPasswordRejected = /mindestens 12 Zeichen/.test(error.message);
+      }
       const courseId = store.createCourse(store.getActiveSchoolYear().id, 'Sicherheitskurs');
       await runtime.runGradeCourseMutation(courseId, () => {
         store.replaceGradeStudentsForCourse(courseId, [{ firstName: 'Privater', lastName: 'Schuelername' }]);
@@ -72,6 +83,7 @@ test('automatic locking clears focused grade UI and restores uncommitted dialogs
       runtime.vault.kdf = { invalid: true };
       const failedLock = await runtime.handleGradeVaultAutoLockTimeout();
       return {
+        passwordFields, weakPasswordRejected,
         during,
         restoredName: app.courseDialogDraft?.students[0]?.firstName,
         reopened: app.refs.courseStudentsDialog.open,
@@ -90,6 +102,13 @@ test('automatic locking clears focused grade UI and restores uncommitted dialogs
       runtime.disposeGradeVaultSession();
     }
   });
+  assert.deepEqual(result.passwordFields, [
+    ['grade-vault-unlock-form', 'current-password', 10],
+    ['grade-vault-setup-form', 'new-password', 12],
+    ['grade-vault-change-form', 'current-password', 10],
+    ['grade-vault-change-form', 'new-password', 12],
+  ]);
+  assert.equal(result.weakPasswordRejected, true);
   assert.deepEqual(result.during, { locked: true, unlocked: false, inert: false, dialogOpen: false, draft: null, names: false, unsaved: true });
   assert.equal(result.restoredName, result.expectedName);
   assert.equal(result.reopened, true);

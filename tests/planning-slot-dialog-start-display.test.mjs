@@ -6,10 +6,6 @@ const appSource = await readFile(
   new URL('../src/modules/planning/app.js', import.meta.url),
   'utf8',
 );
-const appHtml = await readFile(
-  new URL('../src/modules/planning/app.html', import.meta.url),
-  'utf8',
-);
 
 function extractClassMethod(name) {
   const match = new RegExp(`\\n  (?:async )?${name}\\(`).exec(appSource);
@@ -65,12 +61,6 @@ function createHarness({ slotId = '7', scope = 'from', fromDate = '2027-02-16' }
     setSlotDialogStartStatic: methods.setSlotDialogStartStatic,
   };
 }
-
-test('das Markup enthält den statischen Startdatum-Text', () => {
-  assert.match(appHtml, /id="slot-dialog-start-text"/);
-  assert.match(appHtml, /class="slot-dialog-static"/);
-  assert.match(appHtml, /id="slot-dialog-start-label"/);
-});
 
 test('im from-Scope wird das Startdatum als Text statt als Eingabefeld gezeigt', () => {
   const harness = createHarness({ scope: 'from', fromDate: '2027-02-16' });

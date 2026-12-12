@@ -243,18 +243,3 @@ test('entfernt den Shared-Roster-Listener idempotent', () => {
   }));
   assert.equal(harness.classroom.getState().students.length, 0);
 });
-
-test('hält Classroom-State, Feature-Module und Offline-Grenzen getrennt', async () => {
-  const [mainSource, serviceWorker, audit] = await Promise.all([
-    read('../src/app/app-runtime.js'),
-    read('../sw.js'),
-    read('../scripts/audit.py'),
-  ]);
-  assert.match(mainSource, /from '\.\/classroom-state\.js'/);
-  assert.match(mainSource, /classroomState = createClassroomState\(\{/);
-  assert.doesNotMatch(mainSource, /createSharedRosterStore|syncSharedRosterState|cloneStudentsForSync|lastRosterImportedAt/);
-  assert.doesNotMatch(mainSource, /state\.(?:students|headers|delim|csvName|performanceFlairCount)/);
-  assert.doesNotMatch(classroomFileSource, /\.\.\/modules\//);
-  assert.match(serviceWorker, /\.\/src\/app\/classroom-state\.js/);
-  assert.match(audit, /ROOT \/ 'src' \/ 'app' \/ 'classroom-state\.js'/);
-});

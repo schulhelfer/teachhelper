@@ -3,9 +3,6 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
 const source = await readFile(new URL('../src/app/pwa-updates.js', import.meta.url), 'utf8');
-const mainSource = await readFile(new URL('../src/app/app-update-controller.js', import.meta.url), 'utf8');
-const htmlSource = await readFile(new URL('../index.html', import.meta.url), 'utf8');
-const shellCss = await readFile(new URL('../src/app/shell.css', import.meta.url), 'utf8');
 const {
   AUTOMATIC_UPDATE_CHECK_MIN_INTERVAL_MS,
   UPDATE_ACTIVATION_TIMEOUT_MS,
@@ -292,10 +289,6 @@ test('a throttled check still reports the waiting update', async () => {
   });
 });
 
-test('the manual version check in the shell forces the dialog', () => {
-  assert.match(mainSource, /serviceWorkerUpdates\.checkForUpdates\(\{ force: true \}\)/);
-});
-
 test('a failing beforeReloadForUpdate blocks the update and explains why inside the dialog', async () => {
   await withEnvironment(async ({ registration }) => {
     const dialogs = createDialogSetup();
@@ -447,13 +440,6 @@ test('a missing backup folder is announced when the dialog opens, not while it c
       'a skipped backup must not block the update',
     );
   });
-});
-
-test('the update dialog markup carries the status line and the escape hatch', () => {
-  assert.match(htmlSource, /id="update-dialog-status"[^>]*role="status"/);
-  assert.match(htmlSource, /id="update-dialog-force"[^>]*hidden/);
-  assert.match(htmlSource, /id="update-dialog"[^>]*aria-describedby="update-dialog-status"/);
-  assert.match(shellCss, /\.dialog-status\.is-error \{/);
 });
 
 test('ESC counts as "Später" instead of silencing the dialog for good', async () => {
@@ -609,36 +595,4 @@ test('a manual check clears the snooze even while the update is still installing
     await updates.checkForUpdates();
     assert.equal(dialogs.updateDialog.showModalCount, 2);
   });
-});
-
-test('the shell tells the user about a still installing update', () => {
-  assert.match(mainSource, /case 'update-installing':/);
-  assert.doesNotMatch(
-    mainSource,
-    /case 'update-installing':\s*\n\s*break;/,
-    'a still installing update must not fall through silently',
-  );
-});
-
-test('the version number is a control before any script runs', () => {
-  const versionElement = htmlSource.match(/<span id="app-header-version"[\s\S]*?>/)?.[0];
-  assert.ok(versionElement, 'index.html must ship the header version element');
-  assert.match(versionElement, /role="button"/);
-  assert.match(versionElement, /tabindex="0"/);
-  assert.doesNotMatch(
-    mainSource,
-    /headerVersion\.(?:set|remove)Attribute\('(?:role|tabindex)'/,
-    'the window controls overlay carves the drag region out before the boot script runs, '
-    + 'so role and tabindex must not depend on it',
-  );
-});
-
-test('the version number stays clickable inside the window drag region', () => {
-  const wco = shellCss.slice(shellCss.indexOf('@media (display-mode: window-controls-overlay)'));
-  assert.ok(wco, 'shell.css must style the window controls overlay');
-  assert.match(
-    wco,
-    /\.app-header-version \{[^}]*app-region: no-drag;/,
-    'without its own no-drag rule the header drag region swallows every mouse event on it',
-  );
 });

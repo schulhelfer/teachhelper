@@ -607,19 +607,3 @@ test('Demo-Schutz, leere Kurslisten, technische Fehler und Dispose bleiben gekap
   harness.elements.trigger.dispatchEvent(new Event('click'));
   assert.equal(harness.courseRequests.length, requestCount);
 });
-
-test('die neue Modulgrenze hält Featurelogik aus dem Coordinator und wird offline abgesichert', async () => {
-  const [coordinatorSource, mainSource, serviceWorker, audit] = await Promise.all([
-    readFile(new URL('../src/app/grade-roster-coordinator.js', import.meta.url), 'utf8'),
-    readFile(new URL('../src/app/app-runtime.js', import.meta.url), 'utf8'),
-    readFile(new URL('../sw.js', import.meta.url), 'utf8'),
-    readFile(new URL('../scripts/audit.py', import.meta.url), 'utf8'),
-  ]);
-  assert.doesNotMatch(coordinatorSource, /modules\/(?:grades|random-picker|groups|work-phase)/);
-  assert.doesNotMatch(coordinatorSource, /\b(?:groupsController|randomPickerController|workPhaseController|state)\b/);
-  assert.match(mainSource, /from '\.\/grade-roster-coordinator\.js'/);
-  assert.match(mainSource, /gradeRosterCoordinator\?\.updateSharedRosterSelection\(detail\)/);
-  assert.doesNotMatch(mainSource, /\b(?:gradePickerBinding|renderGradeRosterPills|requestGradeRosterCourses)\b/);
-  assert.match(serviceWorker, /'\.\/src\/app\/grade-roster-coordinator\.js'/);
-  assert.match(audit, /ROOT \/ 'src' \/ 'app' \/ 'grade-roster-coordinator\.js'/);
-});

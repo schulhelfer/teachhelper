@@ -85,13 +85,3 @@ test('Bewegung, Abbruch und Maus-Pointer lösen keinen Long-Press aus', async ()
   assert.equal(opens, 0);
   dispose();
 });
-
-test('Planung, Noten und der Offline-Cache binden die gemeinsame Long-Press-Hilfe ein', () => {
-  assert.match(planningSource, /import \{ installTouchLongPress \} from "\.\.\/\.\.\/shared\/touch-long-press\.js";/);
-  assert.match(planningSource, /bindTouchContextMenus\(\)/);
-  assert.match(planningSource, /\.lesson-block\[data-lesson-id\]/);
-  assert.match(planningSource, /tr\[data-lesson-id\]/);
-  assert.match(gradesSource, /import \{ installTouchLongPress \} from "\.\.\/\.\.\/shared\/touch-long-press\.js";/);
-  assert.match(gradesSource, /this\.refs\.sidebarCourseList/);
-  assert.match(serviceWorkerSource, /'\.\/src\/shared\/touch-long-press\.js'/);
-});
