@@ -34,6 +34,7 @@ const methodNames = [
   'isGradeCourseNavigationUiLocked',
   'isGradeCourseNavigationEventBlocked',
   'setGradeCourseNavigationUiLocked',
+  'updateSidebarGradeTestExpansionState',
   'ensureGradeCourseLoadedForNavigation',
 ];
 const methods = methodNames.map(extractClassMethod).join(',\n');

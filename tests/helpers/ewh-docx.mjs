@@ -82,11 +82,11 @@ export async function createEwhDocxExportApp(taskCount = 13) {
     ],
   });
   const percentileImage = await renderPercentileRankPng(75);
-  const records = ['Anna Beispiel', 'Ben Beispiel'].map((name) => ({
+  const records = ['Lernperson A', 'Lernperson B'].map((name) => ({
     name, fileName: `${name}.docx`, hasPercentileImage: true, tableColumnReplacements,
     replacements: {
       '<<JG>>': '11-1-2', '<<Name>>': name, '<<Fach>>': 'Mathematik',
-      '<<Datum>>': '8. Oktober 2026', '<<Ort>>': 'Berlin', '<<Thema>>': 'Eigene Vorlage',
+      '<<Datum>>': '1. Januar 2000', '<<Ort>>': 'Testort', '<<Thema>>': 'Eigene Vorlage',
       '<<Note>>': '10', '<<Notentext>>': 'Gut bearbeitet.',
       '<< BE1 >>': String(taskCount * (taskCount + 3) / 2),
       '<< BE2 >>': String(taskCount * (taskCount + 1) / 2),

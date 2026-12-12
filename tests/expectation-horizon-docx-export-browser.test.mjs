@@ -3,7 +3,7 @@ import test from 'node:test';
 import { openDomBrowser } from './helpers/dom-browser.mjs';
 
 function assertDocuments(entries, taskCount) {
-  assert.deepEqual(entries.map((entry) => entry.name), ['Anna Beispiel.docx', 'Ben Beispiel.docx']);
+  assert.deepEqual(entries.map((entry) => entry.name), ['Lernperson A.docx', 'Lernperson B.docx']);
   for (const entry of entries) {
     assert.equal(entry.rows.length, taskCount + 2);
     assert.deepEqual(entry.rows[0], ['Nr.', 'Erwartete Prüfungsleistungen', 'AFB', 'BE1', 'BE2']);
@@ -118,6 +118,47 @@ test('EWH exportiert vollständige DOCX-Dateien mit eigenen Inhalten im ZIP', { 
     assert.ok(result.rows.slice(1, -1).every((row) => row[1].startsWith('Eigene Erwartung') && row[4] === ''));
     assert.deepEqual(result.math, [1, 2, 1]);
   });
+});
+
+test('Übernehmen schließt den EWH-Dialog mit Standardvorlage und nach erfolgreichem Speichern', { timeout: 60000 }, async (t) => {
+  const evaluate = await openDomBrowser(t);
+  const result = await evaluate(async () => {
+    const { createEwhDocxExportApp } = await import('/tests/helpers/ewh-docx.mjs');
+    const { app, context } = await createEwhDocxExportApp(1);
+    const { expectationHorizonDialog: dialog, expectationHorizonSave: apply, expectationHorizonStatus: status } = app.refs;
+    delete app.loadTemporaryExpectationHorizonTemplateFile;
+    app.gradesEntryDraft = { testTasks: context.values.testTasks };
+    app.getExpectationHorizonCourseContext = () => ({ ...context, draft: app.gradesEntryDraft });
+    app.getActiveGradeTestContext = () => ({ draft: app.gradesEntryDraft });
+    app.updateGradeVaultActionButtons = () => {};
+    app.dispatchGradesUnsavedState = () => {};
+
+    await app.openExpectationHorizonDialog();
+    apply.click();
+    const standardAccepted = !dialog.open && !status.classList.contains('is-error') && !app.gradesEntryDraftDirty;
+
+    await app.openExpectationHorizonDialog();
+    const template = { name: 'Temporäre Vorlage.docx', bytes: await app.getCurrentExpectationHorizonTemplateBytes() };
+    app.expectationHorizonTemplateFile = template;
+    const draft = app.gradesEntryDraft;
+    app.gradesEntryDraft = null;
+    apply.click();
+    const saveFailureShown = dialog.open && status.classList.contains('is-error');
+
+    app.gradesEntryDraft = draft;
+    apply.click();
+    const temporaryAccepted = !dialog.open && app.gradesEntryDraftDirty;
+    const savedTemplate = app.gradesEntryDraft.expectationHorizonTemplateFile;
+    await app.openExpectationHorizonDialog();
+    const reopenedTemplate = app.expectationHorizonTemplateFile;
+    return {
+      standardAccepted, saveFailureShown, temporaryAccepted,
+      reloaded: dialog.open && savedTemplate?.name === template.name && reopenedTemplate?.name === template.name
+        && reopenedTemplate.bytes.length === template.bytes.length
+        && reopenedTemplate.bytes.every((byte, index) => byte === template.bytes[index]),
+    };
+  });
+  assert.deepEqual(result, { standardAccepted: true, saveFailureShown: true, temporaryAccepted: true, reloaded: true });
 });
 
 test('EWH bettet die Prozentranggrafik mit Gleichständen und passendem Seitenverhältnis ein', { timeout: 60000 }, async (t) => {

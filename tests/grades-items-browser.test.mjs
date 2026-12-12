@@ -21,18 +21,23 @@ test('BE-Items lassen sich anlegen, aufklappen, mit halben Punkten bewerten und 
       { id: 'group', subTasks: [{ id: 'part', afb: 'II' }, { id: 'other', maxBe: 2 }] },
       { id: 'bonus', isBonus: true, items: [{ id: 'one', title: 'Erweiterung', maxBe: 1 }, { id: 'two', maxBe: 2 }] },
     ], { [firstId]: { testScores: { plain: 3, other: 2, one: 1, two: 0.5 } } });
-    const edit = click(content.querySelector('[data-grade-test-manage-items="part"]'));
+    const edit = click(content.querySelector('[data-grade-test-manage-items="group"]'));
     const dialog = document.querySelector('.grade-test-items-dialog[open]');
+    const groups = [...dialog.querySelectorAll('fieldset')];
+    const add = groups[0].querySelector('button[aria-label="Item hinzufügen"]');
+    const addInitiallyFocused = document.activeElement === add;
+    const lockedGroup = groups[1].textContent.includes('BE2 ist bereits als Gesamtwert eingetragen.')
+      && !groups[1].querySelector('input, button');
+    add.click();
     const icons = [...dialog.querySelectorAll('button')].map((button) => (
       [button.textContent, button.getAttribute('aria-label'), button.dataset.tooltip]
     ));
     const inputLabels = [...dialog.querySelectorAll('input')].map((field) => field.getAttribute('aria-label'));
     const firstItem = dialog.querySelector('input');
-    const initiallyFocused = document.activeElement === firstItem;
+    const initiallyFocused = addInitiallyFocused && document.activeElement === firstItem;
     const noVisibleLabel = !dialog.textContent.includes('Bezeichnung');
     const actionsInHeader = Boolean(dialog.querySelector('.dialog-header > .grade-test-items-dialog-actions'));
     firstItem.value = 'Ansatz';
-    const add = dialog.querySelector('button[aria-label="Item hinzufügen"]');
     add.click();
     const secondItem = dialog.querySelectorAll('input')[1];
     const addedItemFocused = document.activeElement === secondItem;
@@ -89,17 +94,17 @@ test('BE-Items lassen sich anlegen, aufklappen, mit halben Punkten bewerten und 
     render();
     return { ids, initiallyCollapsed, shownInOrder, maximaCommitted, partial, rejected, invalidStaysVisible,
       complete, total, oneGroupOpen, savedEntry, savedPart, expandedWidth, collapsedWidth, navigation,
-      icons, inputLabels, initiallyFocused, noVisibleLabel, actionsInHeader, addedItemFocused, removedItem, blockedBlankItem,
+      icons, inputLabels, initiallyFocused, noVisibleLabel, actionsInHeader, addedItemFocused, removedItem, blockedBlankItem, lockedGroup,
       reopenedCollapsed: ids.every(hidden) && hidden('one') };
   });
   assert.deepEqual(result.icons, [
-    ['×', 'Abbrechen', 'Abbrechen'],
-    ['✓', 'Übernehmen', 'Übernehmen'],
+    ['❌', 'Abbrechen', 'Abbrechen'],
+    ['✔️', 'Übernehmen', 'Übernehmen'],
     ['🗑️', 'Item entfernen', 'Item entfernen'],
     ['+', 'Item hinzufügen', 'Item hinzufügen'],
   ]);
   assert.deepEqual(result.inputLabels, ['Bezeichnung für Item 1']);
-  assert.ok(result.initiallyFocused && result.noVisibleLabel && result.actionsInHeader);
+  assert.ok(result.initiallyFocused && result.noVisibleLabel && result.actionsInHeader && result.lockedGroup);
   assert.ok(result.addedItemFocused && result.removedItem && result.blockedBlankItem);
   assert.ok(result.initiallyCollapsed && result.shownInOrder && result.maximaCommitted);
   assert.ok(result.rejected && result.invalidStaysVisible && result.oneGroupOpen);
@@ -114,7 +119,274 @@ test('BE-Items lassen sich anlegen, aufklappen, mit halben Punkten bewerten und 
   assert.equal(result.savedPart.afb, 'II');
 });
 
-test('Item-Spaltenköpfe teilen die Bedienung und kürzen Text zwischen Nummer und BE1', { timeout: 60000 }, async (t) => {
+test('Die Sidebar klappt alle Items und Teilaufgaben auf und schützt ungültige BE-Eingaben', { timeout: 60000 }, async (t) => {
+  const evaluate = await openDomBrowser(t);
+  await evaluate(async () => {
+    const { createSubtaskHarness } = await import('/tests/helpers/grades-subtask-harness.mjs');
+    const h = await createSubtaskHarness();
+    const { app, content, students, reset } = h;
+    const html = await (await fetch('/src/modules/grades/app.html')).text();
+    const page = new DOMParser().parseFromString(html, 'text/html');
+    const addControl = (id) => {
+      const label = document.importNode(page.getElementById(id).closest('label'), true);
+      document.body.prepend(label);
+      return label.querySelector('input');
+    };
+    const items = addControl('sidebar-grade-expand-items');
+    const subTasks = addControl('sidebar-grade-expand-subtasks');
+    await new Promise((resolve, reject) => {
+      const style = document.createElement('link');
+      style.rel = 'stylesheet';
+      style.href = '/src/modules/grades/app.css';
+      style.onload = resolve;
+      style.onerror = reject;
+      document.head.append(style);
+    });
+    app.refs.sidebarGradeExpandItems = items;
+    app.refs.sidebarGradeExpandSubTasks = subTasks;
+    app.shellTabContext = 'grades';
+    app.isGradeSidebarVaultInaccessible = () => false;
+    app.bindGradeTestExpansionEvents();
+    const tasks = [
+      { id: 'first', subTasks: [{ id: 'part-a', items: [{ id: 'item-a', title: 'Kriterium A', maxBe: 2 }] }] },
+      { id: 'second', subTasks: [{ id: 'part-b', items: [{ id: 'item-b', title: 'Kriterium B', maxBe: 2 }] }] },
+      { id: 'third', subTasks: [{ id: 'part-c', maxBe: 2 }] },
+      { id: 'plain', items: [{ id: 'item-plain', title: 'Kriterium C', maxBe: 2 }] },
+    ];
+    reset(tasks, { [students[0].id]: { testScores: { 'item-a': 1, 'item-b': 1, 'item-plain': 1 } } });
+    app.updateSidebarGradeTestExpansionState();
+    const state = () => ({
+      items: [...content.querySelectorAll('th[data-grade-test-item-of]:not([hidden])')].map((cell) => cell.dataset.gradeTestTaskColumn),
+      subTasks: [...content.querySelectorAll('[data-grade-test-toggle-subtasks][aria-expanded="true"]')]
+        .map((button) => button.dataset.gradeTestToggleSubtasks),
+      checked: [items.checked, subTasks.checked],
+    });
+    window.expansionFixture = { h, tasks, items, subTasks, state, originalDraft: JSON.stringify(app.gradesEntryDraft) };
+    subTasks.focus();
+  });
+  const initial = await evaluate(() => {
+    const { items, subTasks, state } = window.expansionFixture;
+    return { state: state(), controls: [items, subTasks].map((input) => [input.closest('label').textContent.trim(), input.disabled]) };
+  });
+  assert.deepEqual(initial, {
+    state: { items: [], subTasks: ['first', 'second', 'third'], checked: [false, true] },
+    controls: [['Alle Items ausklappen', false], ['Alle Teilaufgaben ausklappen', false]],
+  });
+  await evaluate.dispatchKeyEvent({ type: 'keyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+  await evaluate.dispatchKeyEvent({ type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
+  const collapsed = await evaluate(() => window.expansionFixture.state());
+  assert.deepEqual(collapsed, { items: [], subTasks: [], checked: [false, false] });
+  const pointer = await evaluate(() => {
+    const box = window.expansionFixture.items.getBoundingClientRect();
+    return { x: box.left + box.width / 2, y: box.top + box.height / 2, button: 'left', clickCount: 1 };
+  });
+  await evaluate.dispatchMouseEvent({ ...pointer, type: 'mousePressed' });
+  await evaluate.dispatchMouseEvent({ ...pointer, type: 'mouseReleased' });
+
+  const result = await evaluate(async () => {
+    const { h, tasks, items, subTasks, state, originalDraft } = window.expansionFixture;
+    const { app, content, input, click, store, courseId, categoryId, render } = h;
+    const toggleItem = (id) => click(content.querySelector(`[data-grade-test-items="${id}"]`));
+    const allItems = state();
+    await toggleItem('part-a');
+    const someItems = state();
+    await toggleItem('part-a');
+    const reopenedItem = state();
+    subTasks.click();
+    const allSubTasks = state();
+    subTasks.click();
+    const plainOnly = state();
+    subTasks.click();
+    const restored = state();
+    const draftUnchanged = !app.gradesEntryDraftDirty && originalDraft === JSON.stringify(app.gradesEntryDraft);
+
+    const invalid = input('item-a');
+    invalid.value = '3';
+    app.commitGradeCellInput(invalid);
+    items.click();
+    const blockedItems = { state: state(), focused: document.activeElement === invalid };
+    subTasks.click();
+    const blockedSubTasks = { state: state(), focused: document.activeElement === invalid };
+    invalid.value = '1';
+    app.commitGradeCellInput(invalid);
+    items.click();
+    const closedItems = state();
+    await toggleItem('part-a');
+    await toggleItem('plain');
+    const singleItemGroup = state();
+
+    items.click();
+    subTasks.click();
+    app.selectedGradesEntryAssessmentId = store.createGradeAssessment(courseId, {
+      mode: 'test', title: 'Weitere BE-Leistung', categoryId, halfYear: 'h1', testTasks: tasks,
+    });
+    app.gradesEntryDraft = null;
+    render();
+    app.updateSidebarGradeTestExpansionState();
+    const newAssessment = state();
+    h.reset([{ id: 'simple', maxBe: 2 }]);
+    app.updateSidebarGradeTestExpansionState();
+    const noGroups = [items.disabled, subTasks.disabled];
+    app.gradesSubView = 'overview';
+    app.updateSidebarGradeTestExpansionState();
+    const hiddenInOverview = items.closest('label').hidden && subTasks.closest('label').hidden;
+    return { allItems, someItems, reopenedItem, allSubTasks, plainOnly, restored, draftUnchanged,
+      blockedItems, blockedSubTasks, closedItems, singleItemGroup, newAssessment, noGroups, hiddenInOverview };
+  });
+  const allItems = { items: ['item-a', 'item-b', 'item-plain'], subTasks: ['first', 'second'], checked: [true, false] };
+  const allOpen = { ...allItems, subTasks: ['first', 'second', 'third'], checked: [true, true] };
+  assert.deepEqual(result.allItems, allItems);
+  assert.deepEqual(result.someItems, { ...allItems, items: ['item-b', 'item-plain'], checked: [false, false] });
+  assert.deepEqual(result.reopenedItem, allItems);
+  assert.deepEqual(result.allSubTasks, allOpen);
+  assert.deepEqual(result.plainOnly, { items: ['item-plain'], subTasks: [], checked: [false, false] });
+  assert.deepEqual(result.restored, allOpen);
+  assert.deepEqual(result.blockedItems, { state: allOpen, focused: true });
+  assert.deepEqual(result.blockedSubTasks, { state: allOpen, focused: true });
+  assert.deepEqual(result.closedItems, initial.state);
+  assert.deepEqual(result.singleItemGroup, { ...initial.state, items: ['item-plain'] });
+  assert.deepEqual(result.newAssessment, initial.state);
+  assert.deepEqual(result.noGroups, [true, true]);
+  assert.ok(result.draftUnchanged && result.hiddenInOverview);
+});
+
+test('Item-Spalten blenden ein und aus und lassen sich währenddessen umschalten', { timeout: 60000 }, async (t) => {
+  const evaluate = await openDomBrowser(t);
+  await evaluate.setReducedMotion('no-preference');
+  const animated = await evaluate(async () => {
+    const { createSubtaskHarness } = await import('/tests/helpers/grades-subtask-harness.mjs');
+    const { app, content, input, reset, click } = await createSubtaskHarness();
+    const html = await (await fetch('/src/modules/grades/app.html')).text();
+    const page = new DOMParser().parseFromString(html, 'text/html');
+    const label = document.importNode(page.getElementById('sidebar-grade-expand-items').closest('label'), true);
+    document.body.prepend(label);
+    const allItems = label.querySelector('input');
+    app.refs.sidebarGradeExpandItems = allItems;
+    app.shellTabContext = 'grades';
+    app.isGradeSidebarVaultInaccessible = () => false;
+    app.bindGradeTestExpansionEvents();
+    await new Promise((resolve, reject) => {
+      const style = document.createElement('link');
+      style.rel = 'stylesheet';
+      style.href = '/src/modules/grades/app.css';
+      style.onload = resolve;
+      style.onerror = reject;
+      document.head.append(style);
+    });
+    reset([
+      { id: 'a', items: [{ id: 'item-a', title: 'Kriterium A', maxBe: 2 }] },
+      { id: 'b', items: [{ id: 'item-b', title: 'Kriterium B', maxBe: 2 }] },
+    ]);
+    app.updateSidebarGradeTestExpansionState();
+    const toggle = content.querySelector('[data-grade-test-items="a"]');
+    const score = input('item-a');
+    const cell = score.closest('td');
+    const otherCell = input('item-b').closest('td');
+    const frame = () => new Promise(requestAnimationFrame);
+    const hasOpacityTransition = (element) => element.getAnimations().some((animation) => animation.transitionProperty === 'opacity');
+    const finishFades = async () => {
+      for (const animation of content.getAnimations({ subtree: true })) animation.finish();
+      await frame();
+      await frame();
+    };
+    const scrollbarDisplays = [];
+    app.updateGradesEntryTableStickyScrollbar = () => scrollbarDisplays.push(getComputedStyle(cell).display);
+    const initiallyHidden = getComputedStyle(cell).display === 'none' && cell.getAnimations().length === 0;
+    await click(toggle);
+    const fadesIn = hasOpacityTransition(cell);
+    await finishFades();
+
+    score.value = '3';
+    app.commitGradeCellInput(score);
+    await click(toggle);
+    const invalidStaysVisible = !cell.hidden && document.activeElement === score && !hasOpacityTransition(cell);
+    score.value = '';
+    app.commitGradeCellInput(score);
+    toggle.focus();
+    await click(toggle);
+    const fadesOut = cell.hidden && getComputedStyle(cell).display === 'table-cell' && hasOpacityTransition(cell);
+    score.focus();
+    const removedFromNavigation = cell.inert && document.activeElement !== score && !app.getNavigableGradeInputs(score).includes(score);
+    for (const animation of cell.getAnimations()) animation.currentTime = 70;
+    const opacityDuringFade = Number(getComputedStyle(cell).opacity);
+    await click(toggle);
+    const opacityAfterReversal = Number(getComputedStyle(cell).opacity);
+    const reopens = !cell.hidden && !cell.inert && toggle.getAttribute('aria-expanded') === 'true';
+    await finishFades();
+    await click(toggle);
+    await finishFades();
+    const collapsedAfterFade = getComputedStyle(cell).display === 'none' && scrollbarDisplays.at(-1) === 'none';
+
+    allItems.click();
+    const bulkFadesIn = hasOpacityTransition(cell) && hasOpacityTransition(otherCell) && allItems.checked;
+    await finishFades();
+    allItems.click();
+    const bulkFadesOut = hasOpacityTransition(cell) && hasOpacityTransition(otherCell) && !allItems.checked;
+    await finishFades();
+    window.itemFadeFixture = { allItems, cell, otherCell };
+    return { initiallyHidden, fadesIn, invalidStaysVisible, fadesOut, removedFromNavigation,
+      opacityDuringFade, opacityAfterReversal, reopens, collapsedAfterFade, bulkFadesIn, bulkFadesOut };
+  });
+  assert.ok(animated.initiallyHidden && animated.fadesIn && animated.fadesOut, JSON.stringify(animated));
+  assert.ok(animated.invalidStaysVisible && animated.removedFromNavigation && animated.reopens, JSON.stringify(animated));
+  assert.ok(animated.opacityDuringFade > 0 && animated.opacityDuringFade < 1);
+  assert.ok(Math.abs(animated.opacityAfterReversal - animated.opacityDuringFade) < 0.2, JSON.stringify(animated));
+  assert.ok(animated.collapsedAfterFade && animated.bulkFadesIn && animated.bulkFadesOut, JSON.stringify(animated));
+
+  await evaluate.setReducedMotion('reduce');
+  const reduced = await evaluate(() => {
+    const { allItems, cell, otherCell } = window.itemFadeFixture;
+    const transitions = () => cell.getAnimations().length + otherCell.getAnimations().length;
+    allItems.click();
+    const open = getComputedStyle(cell).display === 'table-cell' && transitions() === 0;
+    allItems.click();
+    return { open, closed: getComputedStyle(cell).display === 'none' && transitions() === 0 };
+  });
+  assert.deepEqual(reduced, { open: true, closed: true });
+});
+
+test('Der Item-Dialog übernimmt ausstehende BE-Eingaben und öffnet unveränderte Leistungen ohne Änderung', { timeout: 60000 }, async (t) => {
+  const evaluate = await openDomBrowser(t);
+  const result = await evaluate(async () => {
+    const { createSubtaskHarness } = await import('/tests/helpers/grades-subtask-harness.mjs');
+    const { app, content, students, reset, click, input } = await createSubtaskHarness();
+    const studentId = students[0].id;
+    reset([
+      { id: 'plain', maxBe: 2 },
+      { id: 'target', items: [{ id: 'item', title: 'Kriterium', maxBe: 2 }] },
+    ], { [studentId]: { testScores: { plain: 1, item: 1 } } });
+    const open = () => click(content.querySelector('[data-grade-test-manage-items="target"]'));
+    const openAndCancel = async () => {
+      const done = open();
+      document.querySelector('.grade-test-items-dialog[open] [aria-label="Abbrechen"]').click();
+      await done;
+    };
+    const ratio = () => content.querySelector(`[data-grade-test-ratio-student="${studentId}"]`).textContent;
+    await openAndCancel();
+    const unchanged = !app.gradesEntryDraftDirty;
+    const score = input('plain');
+    score.value = '1,5';
+    await openAndCancel();
+    const committedScore = app.gradesEntryDraft.entries[studentId].testScores.plain;
+    const refreshedScore = ratio();
+    content.querySelector('[data-grade-test-task-field="maxBe"][data-task-id="plain"]').value = '3';
+    await openAndCancel();
+    const committedMax = app.gradesEntryDraft.testTasks[0].maxBe;
+    const refreshedMax = ratio();
+    score.value = '4';
+    await open();
+    const blockedInvalid = !document.querySelector('.grade-test-items-dialog[open]')
+      && score.getAttribute('aria-invalid') === 'true' && document.activeElement === score;
+    return { unchanged, committedScore, committedMax, refreshedScore, refreshedMax, blockedInvalid };
+  });
+  assert.ok(result.unchanged && result.blockedInvalid);
+  assert.equal(result.committedScore, 1.5);
+  assert.equal(result.committedMax, 3);
+  assert.match(result.refreshedScore, /^2,5 \/ 4 /);
+  assert.match(result.refreshedMax, /^2,5 \/ 5 /);
+});
+
+test('Items werden im Gesamtkopf bearbeitet und Item-Spalten kürzen lange Texte', { timeout: 60000 }, async (t) => {
   const evaluate = await openDomBrowser(t, { viewport: { width: 1280, height: 900 } });
   const longTitle = 'Ein ausführlicher Zwischenschritt mit Begründung und einem zusätzlichen Prüfkriterium. '.repeat(5).trim();
   const before = await evaluate(async (title) => {
@@ -133,11 +405,15 @@ test('Item-Spaltenköpfe teilen die Bedienung und kürzen Text zwischen Nummer u
     installAppTooltips(document);
     content.addEventListener('click', (event) => app.handleGradesSurfaceClick(event));
     reset([
-      { id: 'group', subTasks: [{ id: 'part', items: [
-        { id: 'long', title, maxBe: 2 },
-        { id: 'short', title: 'Grausamer Umgang mit Tieren führt zur Abstumpfung des Mitgefühls', maxBe: 1 },
-      ] }] },
+      { id: 'group', subTasks: [
+        { id: 'part', items: [
+          { id: 'long', title, maxBe: 2 },
+          { id: 'short', title: 'Zusätzliches Kriterium mit einer längeren Bezeichnung für den Umbruch', maxBe: 1 },
+        ] },
+        { id: 'second', items: [{ id: 'second-item', title: 'Zweites Kriterium', maxBe: 1 }] },
+      ] },
       { id: 'plain', maxBe: 4 },
+      { id: 'single', items: [{ id: 'single-item', title: 'Eigenständiges Kriterium', maxBe: 1 }] },
     ]);
     const toggle = content.querySelector('[data-grade-test-items="part"]');
     toggle.focus();
@@ -155,7 +431,11 @@ test('Item-Spaltenköpfe teilen die Bedienung und kürzen Text zwischen Nummer u
   await pressSpace();
   const inspectHeaders = () => {
     const toggle = document.querySelector('[data-grade-test-items="part"]');
-    const edit = document.querySelector('[data-grade-test-manage-items="part"]');
+    const edit = document.querySelector('[data-grade-test-manage-items="group"]');
+    const singleToggle = document.querySelector('[data-grade-test-items="single"]');
+    const singleEdit = document.querySelector('[data-grade-test-manage-items="single"]');
+    const singleToggleBox = singleToggle.getBoundingClientRect();
+    const singleEditBox = singleEdit.getBoundingClientRect();
     const longHead = document.querySelector('th[data-grade-test-task-column="long"]');
     const shortHead = document.querySelector('th[data-grade-test-task-column="short"]');
     const number = longHead.querySelector('.grade-test-task-title');
@@ -170,10 +450,15 @@ test('Item-Spaltenköpfe teilen die Bedienung und kürzen Text zwischen Nummer u
       expanded: toggle.getAttribute('aria-expanded'),
       arrow: getComputedStyle(toggle.querySelector('[aria-hidden]'), '::before').content,
       toggleLabel: toggle.textContent,
-      group: toggle.parentElement === edit.parentElement && toggle.parentElement.getAttribute('role') === 'group',
-      joined: Math.abs(toggle.getBoundingClientRect().right - edit.getBoundingClientRect().left) < 1,
+      centralEditor: edit.closest('th[data-grade-test-group="group"]') !== null,
+      detailEditors: document.querySelectorAll('th[data-grade-test-parent-task] [data-grade-test-manage-items]').length,
       editLabel: edit.textContent,
       editName: edit.getAttribute('aria-label'),
+      singleJoined: singleToggle.parentElement === singleEdit.parentElement
+        && Math.abs(singleToggleBox.right - singleEditBox.left) < 1
+        && Math.abs(singleToggleBox.top - singleEditBox.top) < 1,
+      singleEditLabel: singleEdit.textContent,
+      singleEditName: singleEdit.getAttribute('aria-label'),
       number: number.textContent,
       title: text.dataset.tooltip,
       between: numberBox.bottom < slotBox.top && slotBox.bottom < maxBox.top,
@@ -195,22 +480,26 @@ test('Item-Spaltenköpfe teilen die Bedienung und kürzen Text zwischen Nummer u
     const tooltip = document.querySelector('[role="tooltip"]');
     return document.activeElement === text && tooltip.classList.contains('is-visible') ? tooltip.textContent : null;
   });
-  await evaluate(() => document.querySelector('[data-grade-test-manage-items="part"]').focus());
+  await evaluate(() => document.querySelector('[data-grade-test-manage-items="group"]').focus());
   await pressSpace();
   const editing = await evaluate(async () => {
     const dialog = document.querySelector('.grade-test-items-dialog[open]');
     if (!dialog) return null;
     const closed = new Promise((resolve) => dialog.addEventListener('close', resolve, { once: true }));
-    dialog.querySelector('input').value = 'Verworfene Bezeichnung';
-    [...dialog.querySelectorAll('button[aria-label="Item entfernen"]')].at(-1).click();
+    const groups = [...dialog.querySelectorAll('fieldset')];
+    groups[0].querySelector('input').value = 'Verworfene Bezeichnung';
+    [...groups[0].querySelectorAll('button[aria-label="Item entfernen"]')].at(-1).click();
+    groups[1].querySelector('input').value = 'Ebenfalls verworfene Bezeichnung';
     dialog.querySelector('button[aria-label="Abbrechen"]').click();
     await closed;
     const toggle = document.querySelector('[data-grade-test-items="part"]');
     return {
       opened: dialog.getAttribute('aria-label'),
+      sections: groups.map((group) => group.querySelector('legend').textContent),
       expanded: toggle.getAttribute('aria-expanded'),
-      itemCount: toggle.textContent,
+      itemCount: document.querySelectorAll('th[data-grade-test-item-of="part"]').length,
       title: document.querySelector('th[data-grade-test-task-column="long"] .grade-test-item-title').textContent,
+      secondTitle: document.querySelector('th[data-grade-test-task-column="second-item"] .grade-test-item-title').textContent,
     };
   });
   const focused = await evaluate(() => {
@@ -226,16 +515,51 @@ test('Item-Spaltenköpfe teilen die Bedienung und kürzen Text zwischen Nummer u
       arrow: getComputedStyle(toggle.querySelector('[aria-hidden]'), '::before').content,
       hidden: document.querySelector('th[data-grade-test-task-column="long"]').hidden };
   });
+  const saved = await evaluate(async () => {
+    const buttonSelector = '[data-grade-test-manage-items="group"]';
+    document.querySelector(buttonSelector).click();
+    const dialog = document.querySelector('.grade-test-items-dialog[open]');
+    const closed = new Promise((resolve) => dialog.addEventListener('close', resolve, { once: true }));
+    const groups = [...dialog.querySelectorAll('fieldset')];
+    groups[0].querySelector('input').value = 'Erstes überarbeitetes Kriterium';
+    groups[1].querySelector('input').value = 'Zweites überarbeitetes Kriterium';
+    dialog.querySelector('[value="apply"]').click();
+    await closed;
+    await new Promise(requestAnimationFrame);
+    return {
+      firstTitle: document.querySelector('th[data-grade-test-task-column="long"] .grade-test-item-title').textContent,
+      secondTitle: document.querySelector('th[data-grade-test-task-column="second-item"] .grade-test-item-title').textContent,
+      focused: document.activeElement === document.querySelector(buttonSelector),
+    };
+  });
+  const single = await evaluate(() => {
+    const toggle = document.querySelector('[data-grade-test-items="single"]');
+    toggle.click();
+    const itemVisible = !document.querySelector('th[data-grade-test-task-column="single-item"]').hidden;
+    document.querySelector('[data-grade-test-manage-items="single"]').click();
+    const dialog = document.querySelector('.grade-test-items-dialog[open]');
+    const result = {
+      itemVisible,
+      opened: dialog.getAttribute('aria-label'),
+      itemTitle: dialog.querySelector('input').value,
+    };
+    dialog.querySelector('button[aria-label="Abbrechen"]').click();
+    return result;
+  });
   assert.equal(before.expanded, 'false');
   assert.equal(before.arrow, '"▸"');
   assert.equal(before.addLabel, 'Item +');
   for (const layout of [wide, narrow]) {
     assert.equal(layout.expanded, 'true');
     assert.equal(layout.arrow, '"▾"');
-    assert.equal(layout.toggleLabel, 'Items (2)');
-    assert.ok(layout.group && layout.joined && layout.between && layout.atBottom && layout.maximaAligned && layout.clipped, JSON.stringify(layout));
-    assert.equal(layout.editLabel, '…');
-    assert.match(layout.editName, /Items bearbeiten.*1a/);
+    assert.equal(layout.toggleLabel, 'Items');
+    assert.ok(layout.centralEditor && layout.between && layout.atBottom && layout.maximaAligned && layout.clipped, JSON.stringify(layout));
+    assert.equal(layout.detailEditors, 0);
+    assert.equal(layout.editLabel, 'Items ⚙︎');
+    assert.equal(layout.editName, 'Items bearbeiten · Aufgabe 1');
+    assert.equal(layout.singleJoined, true);
+    assert.equal(layout.singleEditLabel, '⚙︎');
+    assert.equal(layout.singleEditName, 'Items bearbeiten · Aufgabe 3');
     assert.equal(layout.number, '1a.1');
     assert.equal(layout.title, longTitle);
     assert.ok(Math.abs(layout.height - before.height) < 1);
@@ -244,8 +568,13 @@ test('Item-Spaltenköpfe teilen die Bedienung und kürzen Text zwischen Nummer u
     assert.equal(layout.hyphens, 'auto');
   }
   assert.equal(keyboardTooltip, longTitle);
-  assert.deepEqual(editing, { opened: 'Items bearbeiten · Aufgabe 1a', expanded: 'true', itemCount: 'Items (2)', title: longTitle });
+  assert.deepEqual(editing, {
+    opened: 'Items bearbeiten · Aufgabe 1', sections: ['Teilaufgabe 1a', 'Teilaufgabe 1b'],
+    expanded: 'true', itemCount: 2, title: longTitle, secondTitle: 'Zweites Kriterium',
+  });
   assert.deepEqual(after, { expanded: 'false', arrow: '"▸"', hidden: true });
+  assert.deepEqual(saved, { firstTitle: 'Erstes überarbeitetes Kriterium', secondTitle: 'Zweites überarbeitetes Kriterium', focused: true });
+  assert.deepEqual(single, { itemVisible: true, opened: 'Items bearbeiten · Aufgabe 3', itemTitle: 'Eigenständiges Kriterium' });
 });
 
 test('Ausgewählte LaTeX-Listen bleiben beim Neuimport und im Word-Erwartungshorizont zugeordnet', { timeout: 60000 }, async (t) => {
@@ -352,6 +681,11 @@ test('Ausgewählte LaTeX-Listen bleiben beim Neuimport und im Word-Erwartungshor
     const bytes = await createDocxFromPreparedTemplate(prepared, record.replacements, {
       tableColumnReplacements: record.tableColumnReplacements,
     });
+    const legacyTemplate = await createDocxFromPreparedTemplate(prepared, {}, {
+      tableColumnReplacements: record.tableColumnReplacements.map((replacement) => replacement.targetRowFormatting
+        ? { ...replacement, targetRowFormatting: { ...replacement.targetRowFormatting, fill: 'F2F2F2' } }
+        : replacement),
+    });
     const unscored = await readEwhDocx(download.bytes);
     const scored = await readEwhDocx(bytes);
     const withItemsDraft = app.gradesEntryDraft;
@@ -361,6 +695,8 @@ test('Ausgewählte LaTeX-Listen bleiben beim Neuimport und im Word-Erwartungshor
     partWithoutItems.maxBe = 3.5;
     if (!app.updateGradeTestContextTasks(tasksWithoutItems)) throw new Error('Item-Struktur konnte nicht entfernt werden');
     const withoutItems = await readEwhDocx((await app.buildCurrentExpectationHorizonDialogTemplateDownload()).bytes);
+    app.getCurrentExpectationHorizonTemplateBytes = async () => legacyTemplate;
+    const legacyWithoutItems = await readEwhDocx((await app.buildCurrentExpectationHorizonDialogTemplateDownload()).bytes);
     app.gradesEntryDraft = withItemsDraft;
     const custom = await createDocxFromPreparedTemplate(await prepareDocxTemplate(templateBytes), {}, {
       tableColumnReplacements: [{ header: 'Erwartete Prüfungsleistungen', values: ['Eigener Text 1', 'Eigener Text 2'] }],
@@ -382,7 +718,7 @@ test('Ausgewählte LaTeX-Listen bleiben beim Neuimport und im Word-Erwartungshor
     return { initial, initialItems, imported: imported.rows, second, before, after, saved, unscored: unscored.rows, scored: scored.rows,
       custom: customResult.rows, math: scored.math, conflict,
       rowLayouts: [imported, unscored, scored].map(({ rowLayouts }) => rowLayouts),
-      withoutItems, rootWithItem,
+      withoutItems, legacyWithoutItems, rootWithItem,
       itemIndents: [imported, unscored, scored].map(({ performanceIndents }) => performanceIndents.slice(3, 5)) };
   });
   assert.equal(result.initial.accepted, true);
@@ -414,8 +750,9 @@ test('Ausgewählte LaTeX-Listen bleiben beim Neuimport und im Word-Erwartungshor
   }
   assert.deepEqual(result.itemIndents, [[[], []], [[], []], [[], []]]);
   for (const rows of result.rowLayouts) {
+    assert.deepEqual(rows[0].fills, Array(5).fill('BFBFBF'));
     assert.deepEqual(rows[1].fills, Array(5).fill(null));
-    assert.deepEqual(rows[2].fills, Array(5).fill('F2F2F2'));
+    assert.deepEqual(rows[2].fills, Array(5).fill('D9D9D9'));
     assert.deepEqual(rows[2].spans, [1, 1, 1, 1, 1]);
     for (const row of rows.slice(3, 5)) {
       assert.deepEqual(row.spans, [1, 2, 1, 1]);
@@ -423,12 +760,13 @@ test('Ausgewählte LaTeX-Listen bleiben beim Neuimport und im Word-Erwartungshor
       assert.equal(row.widths[1], rows[2].widths[1] + rows[2].widths[2]);
       assert.ok(row.performanceAlignment.length && row.performanceAlignment.every((value) => value === 'left'));
     }
-    assert.deepEqual(rows.at(-1).fills, Array(5).fill('D9D9D9'));
+    assert.deepEqual(rows.at(-1).fills, Array(5).fill('BFBFBF'));
   }
   assert.deepEqual(result.withoutItems.rows.map((row) => row[0]), ['Nr.', '(1)', '(2a)', '∑']);
   assert.deepEqual(result.withoutItems.rowLayouts[2].fills, Array(5).fill(null));
+  assert.deepEqual(result.legacyWithoutItems.rowLayouts[2].fills, Array(5).fill(null));
   assert.deepEqual(result.rootWithItem.rows[1].slice(0, 4), ['(1)', 'Eigener Text 1', 'II', '4']);
-  assert.deepEqual(result.rootWithItem.rowLayouts[1].fills, Array(5).fill('F2F2F2'));
+  assert.deepEqual(result.rootWithItem.rowLayouts[1].fills, Array(5).fill('D9D9D9'));
   assert.deepEqual(result.rootWithItem.rowLayouts[2].spans, [1, 2, 1, 1]);
   assert.deepEqual(result.unscored.slice(1, -1).map((row) => row[4]), ['', '', '', '']);
   assert.deepEqual(result.custom.slice(1, 3).map((row) => row[1]), ['Eigener Text 1', 'Eigener Text 2']);

@@ -137,6 +137,28 @@ test('liniert contributes only its mandatory argument to the solution paragraphs
   assert.ok(withoutSolutions.runs.every((run) => !run.italic && !run.math));
 });
 
+test('luecke retains its answer inline with the existing solution styling', () => {
+  const source = String.raw`Berechne: \luecke{\textbf{drei} ($x$)}. \lsg{Ergebnis: \luecke{drei} Punkte.} Weiter.`;
+  const withSolutions = cleanExpectationHorizonLatexTask(source, { includeSolutions: true });
+  assert.deepEqual(paragraphTexts(withSolutions), ['Berechne: drei (x).', 'Ergebnis: drei Punkte.', 'Weiter.']);
+  assert.equal(withSolutions.runs.find(({ text }) => text.startsWith('Berechne:')).italic, true);
+  const answer = withSolutions.runs.find(({ text }) => text.startsWith('drei'));
+  assert.equal(answer.italic, false);
+  assert.equal(answer.paragraphBreak, false);
+  assert.deepEqual(withSolutions.runs.filter(({ math }) => math).map(({ text }) => text), ['x']);
+  const withoutSolutions = cleanExpectationHorizonLatexTask(String.raw`Feld A:\luecke{Wert A}
+Weiter.`);
+  assert.deepEqual(paragraphTexts(withoutSolutions), ['Feld A:', 'Weiter.']);
+});
+
+test('luecke inside a math expression obeys the solution setting without breaking the formula', () => {
+  const source = String.raw`Ergebnis: $x=\luecke{3}$.`;
+  const formula = (includeSolutions) => cleanExpectationHorizonLatexTask(source, { includeSolutions })
+    .runs.filter(({ math }) => math).map(({ text }) => text);
+  assert.deepEqual(formula(true), ['x={3}']);
+  assert.deepEqual(formula(false), ['x=']);
+});
+
 test('itemize lists in liniert are selectable even when the command has an optional argument', () => {
   const withArgument = String.raw`\liniert[4]{\begin{itemize}\item Kriterium eins (1 BE)\item Kriterium zwei (2 BE)\end{itemize}}`;
   const withoutArgument = String.raw`\liniert{\begin{itemize}\item Kriterium drei\end{itemize}}`;
@@ -209,36 +231,51 @@ test('source line breaks, explicit LaTeX breaks and blank lines start new paragr
 test('plain text lines after hyphen bullets inside lsg get their own paragraph', () => {
   const result = cleanExpectationHorizonLatexTask(
     [
-      'Beschreiben Sie die Karikatur.',
+      'Aufgabentext.',
       '\\lsg{',
-      'Beschreibung:',
-      '-\tGehirn ist an Ketten aufgehängt',
-      '-\tA-Symbol mit Engelsflügeln und Schlüssel',
-      'Aussage: ',
-      '-\tReligionen können das freie Denken einschränken. ',
-      '-\tAnarchie, Aufklärung oder Atheismus wirken befreiend.',
+      'Überschrift A:',
+      '-\tEintrag A1',
+      '-\tEintrag A2',
+      'Überschrift B: ',
+      '-\tEintrag B1. ',
+      '-\tEintrag B2.',
       '}',
     ].join('\n'),
     { includeSolutions: true }
   );
   assert.deepEqual(paragraphTexts(result), [
-    'Beschreiben Sie die Karikatur.',
-    'Beschreibung:',
-    'Gehirn ist an Ketten aufgehängt',
-    'A-Symbol mit Engelsflügeln und Schlüssel',
-    'Aussage:',
-    'Religionen können das freie Denken einschränken.',
-    'Anarchie, Aufklärung oder Atheismus wirken befreiend.',
+    'Aufgabentext.',
+    'Überschrift A:',
+    'Eintrag A1',
+    'Eintrag A2',
+    'Überschrift B:',
+    'Eintrag B1.',
+    'Eintrag B2.',
   ]);
-  const [statementRun] = runsContaining(result, /^Aussage:/);
+  const [statementRun] = runsContaining(result, /^Überschrift B:/);
   assert.equal(statementRun.list, '');
   assert.equal(statementRun.paragraphBreak, true);
-  assert.equal(runsContaining(result, /Gehirn/)[0].list, 'hyphenBullet');
-  assert.equal(runsContaining(result, /Anarchie/)[0].list, 'hyphenBullet');
+  assert.equal(runsContaining(result, /Eintrag A1/)[0].list, 'hyphenBullet');
+  assert.equal(runsContaining(result, /Eintrag B2/)[0].list, 'hyphenBullet');
 });
 
 test('line breaks inside formulas stay part of the formula', () => {
   const result = cleanExpectationHorizonLatexTask('Vektor $\\begin{pmatrix}1\\\\2\\end{pmatrix}$ angeben.');
   assert.deepEqual(result.runs.filter((run) => run.math).map((run) => run.text), ['\\begin{pmatrix}1\\\\2\\end{pmatrix}']);
   assert.ok(result.runs.every((run) => run.paragraphBreak === false));
+});
+
+test('tabular ignores alignment syntax while retaining escaped ampersands and matrix math', () => {
+  const source = String.raw`\begin{tabular}[t]{@{}l@{\hspace{1cm}}ll}
+    Teil A \& Teil B & Matrix $\begin{pmatrix}a&b\\c&d\end{pmatrix}$ & \(\squareX{W}\)\\*[6pt]
+    Weitere
+    Aussage & \squareX{F} & $\squareX{W}$
+  \end{tabular}`;
+  const formula = String.raw`\begin{pmatrix}a&b\\c&d\end{pmatrix}`;
+  const withSolutions = cleanExpectationHorizonLatexTask(source, { includeSolutions: true });
+  assert.deepEqual(paragraphTexts(withSolutions), [`Teil A & Teil B – Matrix ${formula} · ☒`, 'Weitere Aussage – ☐ · ☒']);
+  assert.deepEqual(withSolutions.runs.filter(({ math }) => math).map(({ text }) => text), [formula]);
+  assert.deepEqual(paragraphTexts(cleanExpectationHorizonLatexTask(source)), [
+    `Teil A & Teil B – Matrix ${formula} · ☐`, 'Weitere Aussage – ☐ · ☐',
+  ]);
 });

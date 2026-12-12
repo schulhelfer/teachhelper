@@ -5206,11 +5206,15 @@
         .grade-test-item-actions > button + button {
           min-width: 1.5rem;
           border-inline-start: 1px solid var(--border-control);
-          font-size: 0.9rem;
         }
 
         .grade-test-item-actions > button:focus-visible {
           box-shadow: inset 0 0 0 2px var(--focus-outline);
+        }
+
+        .grade-test-item-edit-icon {
+          font-size: 0.85rem;
+          line-height: 1;
         }
 
         .grade-test-item-toggle-icon {
@@ -5236,6 +5240,24 @@
 
         .grades-test-entry-table .grade-test-item-col[hidden] {
           display: none;
+        }
+
+        @supports (transition-behavior: allow-discrete) {
+          @media (prefers-reduced-motion: no-preference) {
+            .grades-test-entry-table .grade-test-item-col.is-item-fading {
+              transition: opacity 140ms ease-in-out, display 140ms allow-discrete;
+            }
+
+            .grades-test-entry-table .grade-test-item-col.is-item-fading[hidden] {
+              opacity: 0;
+            }
+
+            @starting-style {
+              .grades-test-entry-table .grade-test-item-col.is-item-fading:not([hidden]) {
+                opacity: 0;
+              }
+            }
+          }
         }
 
         .grade-test-item-head {
@@ -5305,6 +5327,18 @@
           gap: 0.5rem;
         }
 
+        .grade-test-item-edit-group {
+          min-width: 0;
+          margin: 0;
+          padding: 0.45rem 0.6rem 0.6rem;
+          border: 1px solid var(--border-subtle);
+          border-radius: 8px;
+        }
+
+        .grade-test-item-edit-group > p {
+          margin: 0;
+        }
+
         .grade-test-item-edit-row {
           display: flex;
           align-items: center;
@@ -5317,7 +5351,7 @@
         }
 
         .grade-test-item-add {
-          justify-self: start;
+          justify-self: center;
         }
 
         .grade-test-item-import-choice {

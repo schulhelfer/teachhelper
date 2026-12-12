@@ -3015,6 +3015,8 @@ class GradesApp {
       sidebarGradeDisplaySystemInputs: document.querySelectorAll("[data-grade-display-system]"),
       sidebarGradePredicateSuffixInputs: document.querySelectorAll("[data-grade-predicate-suffixes]"),
       sidebarGradeClassFlairInputs: document.querySelectorAll("[data-grade-class-flairs]"),
+      sidebarGradeExpandItems: document.querySelector("#sidebar-grade-expand-items"),
+      sidebarGradeExpandSubTasks: document.querySelector("#sidebar-grade-expand-subtasks"),
       sidebarGradePrintBtn: document.querySelector("#sidebar-grade-print-btn"),
       sidebarGradeExpectationBtn: document.querySelector("#sidebar-grade-expectation-btn"),
       sidebarGradeCompetenceExpectationsBtn: document.querySelector("#sidebar-grade-competence-expectations-btn"),
@@ -4687,6 +4689,7 @@ class GradesApp {
         delete root.dataset.gradeCourseLoading;
       }
     });
+    this.updateSidebarGradeTestExpansionState();
   }
 
   async ensureGradeCourseLoadedForNavigation(courseId, generation, options = {}) {
@@ -10862,7 +10865,7 @@ class GradesApp {
       event.stopPropagation();
       if (itemButton.dataset.gradeTestItems) {
         this.toggleGradeTestItemColumns(itemButton.dataset.gradeTestItems);
-      } else if (this.commitVisibleGradeInputs()) {
+      } else if (this.commitVisibleGradeInputs({ skipUnchangedTestInputs: true })) {
         await this.editGradeTestItems(itemButton.dataset.gradeTestManageItems);
       }
       return;
@@ -12198,6 +12201,7 @@ class GradesApp {
         }
       });
     });
+    this.bindGradeTestExpansionEvents();
     if (this.refs.sidebarGradePrintBtn) {
       this.refs.sidebarGradePrintBtn?.addEventListener("click", (event) => {
         this.handleGradePrintOverviewRequest(event);
@@ -14398,6 +14402,7 @@ class GradesApp {
     })());
     this.boundGradesEntryTableScroll = null;
     this.updateGradesEntryTableStickyScrollbar();
+    this.updateSidebarGradeTestExpansionState();
     if (showPrimaryButton) {
       this.refs.gradesEntryContent.querySelector("button[data-grades-entry-primary-action]")?.addEventListener("click", () => {
         this.handleGradesEmptyPrimaryAction(primaryAction);
@@ -16285,6 +16290,7 @@ class GradesApp {
       this.updateSidebarGradeDeficitFollowUpButtonState();
       this.updateSidebarGradeSimulationButtonState();
       this.updateSidebarGradeAccommodationButtonState();
+      this.updateSidebarGradeTestExpansionState();
       return;
     }
     const normalizedSubview = this.normalizeGradesSubView(this.gradesSubView);
@@ -16379,6 +16385,7 @@ class GradesApp {
         this.updateSidebarGradeDeficitFollowUpButtonState();
         this.updateSidebarGradeSimulationButtonState();
         this.updateSidebarGradeAccommodationButtonState();
+        this.updateSidebarGradeTestExpansionState();
         return;
       }
       this.renderGradesOverview(course, students, groupedAssessments);
@@ -16397,6 +16404,7 @@ class GradesApp {
     this.updateSidebarGradeDeficitFollowUpButtonState();
     this.updateSidebarGradeSimulationButtonState();
     this.updateSidebarGradeAccommodationButtonState();
+    this.updateSidebarGradeTestExpansionState();
     this.syncSegmentControlSlideStates(this.refs.viewGrades, { animateFromPrevious: true });
     this.syncSegmentControlSlideStates(this.refs.sidebarGradePrivacyActions, { animateFromPrevious: true });
   }
@@ -16673,13 +16681,22 @@ class GradesApp {
     if (!root) {
       return true;
     }
+    const previousDraft = this.gradesEntryDraft;
     this.commitVisibleGradesEntryMetadataInputs(root);
     if (!this.commitVisibleGradeTestTaskInputs(root, {
-      requireValue: Boolean(options.requireTestTaskValues)
+      requireValue: Boolean(options.requireTestTaskValues),
+      skipUnchanged: options.skipUnchangedTestInputs
     })) {
       return false;
     }
-    if (!this.commitVisibleGradeTestScoreInputs(root)) {
+    const draft = this.gradesEntryDraft;
+    const skipUnchangedScores = options.skipUnchangedTestInputs && draft && previousDraft
+      && draft.testTasks === previousDraft.testTasks
+      && draft.testScale === previousDraft.testScale
+      && draft.testScaleSnapshot === previousDraft.testScaleSnapshot
+      && draft.testDisplaySystem === previousDraft.testDisplaySystem
+      && draft.testPredicateSuffixes === previousDraft.testPredicateSuffixes;
+    if (!this.commitVisibleGradeTestScoreInputs(root, { skipUnchanged: skipUnchangedScores })) {
       return false;
     }
     const inputs = [...root.querySelectorAll("input[data-grade-input='1']:not(:disabled)")]
@@ -16721,7 +16738,7 @@ class GradesApp {
     return false;
   }
 
-  commitVisibleGradeTestScoreInputs(root = this.getGradeInputRoot()) {
+  commitVisibleGradeTestScoreInputs(root = this.getGradeInputRoot(), { skipUnchanged = false } = {}) {
     if (!root) {
       return true;
     }
@@ -16751,7 +16768,8 @@ class GradesApp {
           studentId,
           assessmentId,
           tasksById: new Map(context.tasks.map((task) => [task.id, task])),
-          scores: { ...context.scores }
+          scores: { ...context.scores },
+          changed: false
         };
         groups.set(groupKey, group);
       }
@@ -16776,6 +16794,7 @@ class GradesApp {
       input.setAttribute("aria-invalid", "false");
       input.value = parsed.value === null ? "" : formatGradeBeValue(parsed.value);
       this.syncGradeTestDeficitFollowUpScoreClass(input, task, parsed.value);
+      group.changed ||= (group.scores[taskId] ?? null) !== parsed.value;
       if (parsed.value === null) {
         delete group.scores[taskId];
       } else {
@@ -16792,13 +16811,13 @@ class GradesApp {
       this.setSyncStatus("Eine veraltete BE-Eingabemaske wurde verworfen. Bitte die Leistung neu öffnen.", true);
       return false;
     }
-    let draft = null;
-    let nextDraftEntries = null;
-    groups.forEach((group) => {
-      draft = draft || this.getGradesEntryDraft(this.selectedCourseId);
-      nextDraftEntries = nextDraftEntries || {
-        ...(draft && typeof draft.entries === "object" ? draft.entries : {})
-      };
+    const groupsToCommit = [...groups.values()].filter((group) => !skipUnchanged || group.changed);
+    if (!groupsToCommit.length) {
+      return true;
+    }
+    const draft = this.getGradesEntryDraft(this.selectedCourseId);
+    const nextDraftEntries = { ...(draft && typeof draft.entries === "object" ? draft.entries : {}) };
+    for (const group of groupsToCommit) {
       const previousEntry = normalizeGradeDraftEntry(nextDraftEntries[group.studentId]);
       if (hasGradeTestScores(group.scores) || previousEntry.expectationHorizonComment) {
         nextDraftEntries[group.studentId] = {
@@ -16810,18 +16829,16 @@ class GradesApp {
       } else {
         delete nextDraftEntries[group.studentId];
       }
-    });
-    if (draft && nextDraftEntries) {
+    }
+    if (draft) {
       this.gradesEntryDraft = {
         ...draft,
         entries: nextDraftEntries
       };
       this.markGradesEntryDraftDirty();
-      groups.forEach((group) => {
-        if (group.isDraftInput) {
-          this.refreshVisibleGradeTestResult(group.studentId, group.assessmentId || null);
-        }
-      });
+      for (const group of groupsToCommit) {
+        this.refreshVisibleGradeTestResult(group.studentId, group.assessmentId || null);
+      }
       this.refreshVisibleGradeTestAverages(Number(draft.assessmentId || 0) || null);
     }
     return true;
@@ -16832,10 +16849,21 @@ class GradesApp {
       return true;
     }
     const requireValue = Boolean(options.requireValue);
+    const tasksById = options.skipUnchanged
+      ? new Map(getGradeTestDetailRows(this.getActiveGradeTestContext().draft?.testTasks).map((task) => [task.id, task]))
+      : null;
     const testTaskInputs = [...root.querySelectorAll("[data-grade-test-task-field]")];
     for (const input of testTaskInputs) {
+      const field = input.dataset.gradeTestTaskField;
+      const task = tasksById?.get(input.dataset.taskId);
+      if (task && field === "afb" && input.value === task.afb) continue;
+      if (task && field === "maxBe") {
+        const hasMaxBe = gradeTestTaskHasMaxBe(task);
+        if ((hasMaxBe || !requireValue) && input.value === formatGradeBeValue(task.maxBe)
+          && input.getAttribute("aria-invalid") === String(!hasMaxBe)) continue;
+      }
       if (!this.updateGradeTestTaskFromInput(input, { requireValue })) {
-        if (String(input.dataset.gradeTestTaskField || "") === "maxBe") {
+        if (field === "maxBe") {
           this.revealGradeTestTaskInput(input);
           input.focus();
           input.select();
@@ -20107,17 +20135,15 @@ class GradesApp {
     if (this.expectationHorizonGenerating) {
       return false;
     }
-    if (!this.expectationHorizonTemplateFile) {
-      this.setExpectationHorizonStatus("Keine geänderte temporäre Vorlage zum Speichern vorhanden.", "error");
-      return false;
+    if (this.expectationHorizonTemplateFile) {
+      if (!this.storeTemporaryExpectationHorizonTemplateFile(this.expectationHorizonTemplateFile)) {
+        this.setExpectationHorizonStatus("Temporäre Vorlage konnte nicht gespeichert werden.", "error");
+        return false;
+      }
+      this.setExpectationHorizonFileName(`Temporäre Vorlage: ${this.expectationHorizonTemplateFile.name}`);
+      this.setExpectationHorizonStatus("Temporäre Vorlage für diese BE-Leistung gespeichert.", "success");
     }
-    const saved = this.storeTemporaryExpectationHorizonTemplateFile(this.expectationHorizonTemplateFile);
-    if (!saved) {
-      this.setExpectationHorizonStatus("Temporäre Vorlage konnte nicht gespeichert werden.", "error");
-      return false;
-    }
-    this.setExpectationHorizonFileName(`Temporäre Vorlage: ${this.expectationHorizonTemplateFile.name}`);
-    this.setExpectationHorizonStatus("Temporäre Vorlage für diese BE-Leistung gespeichert.", "success");
+    this.closeExpectationHorizonDialog();
     return true;
   }
 
@@ -20452,9 +20478,7 @@ class GradesApp {
       const content = subTasks.length ? "" : cleanExpectationHorizonLatexTask(rest, { includeSolutions });
       const itemSources = (subTasks.length ? subTasks : [rest]).map((source, index) => ({
         source,
-        lists: findExpectationHorizonLatexItemLists(source).filter(({ start, end }) => (
-          !subTasks.length || itemRanges[index].some(([from, to]) => start >= from && end <= to)
-        ))
+        lists: findExpectationHorizonLatexItemLists(source, itemRanges[index])
       }));
       const hasItems = itemSources.some(({ lists }) => lists.length);
       if (subTasks.length || hasItems || this.getExpectationHorizonLatexTaskPlainText(content)) {
@@ -21152,7 +21176,8 @@ class GradesApp {
         targetRowLabels: rows.map((task) => task.label),
         targetPlainLabels: itemRows,
         targetRowFormatting: {
-          fill: "F2F2F2",
+          fill: "D9D9D9",
+          legacyFills: ["F2F2F2"],
           shadedRows: rows.map((task) => Boolean(task.items?.length)),
           mergedRows: itemRows,
           mergeHeaders: ["Erwartete Prüfungsleistungen", "AFB"]
@@ -24976,12 +25001,15 @@ class GradesApp {
 
   revealGradeTestTaskInput(input) {
     const cell = input?.closest("[data-grade-test-parent-task][hidden], [data-grade-test-item-of][hidden]");
-    if (cell && this.collapsedGradeTestTasks?.has(cell.dataset.gradeTestParentTask)) {
-      this.toggleGradeTestSubTasks(cell.dataset.gradeTestParentTask);
+    if (!cell) return;
+    const collapsedTasks = new Set(this.collapsedGradeTestTasks);
+    collapsedTasks.delete(cell.dataset.gradeTestParentTask);
+    let openItemGroups = this.openGradeTestItemGroups;
+    if (cell.dataset.gradeTestItemOf) {
+      openItemGroups = new Set(this.gradeTestBulkItemExpansion ? openItemGroups : []);
+      openItemGroups.add(cell.dataset.gradeTestItemOf);
     }
-    if (cell?.dataset.gradeTestItemOf && cell.hidden) {
-      this.toggleGradeTestItemColumns(cell.dataset.gradeTestItemOf, { reveal: true });
-    }
+    this.applyGradeTestColumnExpansion({ collapsedTasks, openItemGroups, reveal: true });
   }
 
   mergeGradeTestSubTasks(taskId) {
@@ -25039,60 +25067,138 @@ class GradesApp {
     return `Aufgabe ${index + 1} mit allen zugehörigen Bewertungen${tasks[index]?.subTasks?.length ? " und Teilaufgaben" : ""} wirklich löschen?`;
   }
 
+  bindGradeTestExpansionEvents() {
+    this.refs.sidebarGradeExpandItems?.addEventListener("change", (event) => {
+      this.setAllGradeTestItemsExpanded(event.currentTarget.checked);
+    });
+    this.refs.sidebarGradeExpandSubTasks?.addEventListener("change", (event) => {
+      this.setAllGradeTestSubTasksExpanded(event.currentTarget.checked);
+    });
+  }
+
+  updateSidebarGradeTestExpansionState() {
+    const controls = [
+      [this.refs?.sidebarGradeExpandItems, "button[data-grade-test-items]"],
+      [this.refs?.sidebarGradeExpandSubTasks, "button[data-grade-test-toggle-subtasks]"]
+    ];
+    if (!controls.some(([input]) => input)) return;
+    const isEntry = this.isGradesTopTabActive() && this.currentView === "grades"
+      && this.normalizeGradesSubView(this.gradesSubView) === "entry";
+    const table = isEntry ? this.refs.gradesEntryContent?.querySelector(".grades-test-entry-table") : null;
+    const inaccessible = this.locked || this.isGradeCourseNavigationUiLocked() || this.isGradeSidebarVaultInaccessible();
+    for (const [input, selector] of controls) {
+      if (!input) continue;
+      const buttons = [...(table?.querySelectorAll(selector) || [])];
+      input.closest("label").hidden = !table;
+      input.disabled = inaccessible || buttons.length === 0;
+      input.checked = buttons.length > 0 && buttons.every((button) => button.getAttribute("aria-expanded") === "true");
+    }
+  }
+
   toggleGradeTestSubTasks(taskId) {
-    this.collapsedGradeTestTasks = this.collapsedGradeTestTasks || new Set();
-    if (!this.collapsedGradeTestTasks.has(taskId)) {
-      const invalid = [...(this.refs.gradesEntryContent?.querySelectorAll("[data-grade-test-parent-task] input.invalid") || [])]
-        .find((input) => input.closest("[data-grade-test-parent-task]").dataset.gradeTestParentTask === taskId
-          && (input.dataset.gradeTestScore === "1" || (input.value.trim() && !parseGradeBeValue(input.value).valid)));
-      if (invalid) {
-        invalid.focus();
-        invalid.select();
-        return;
+    const collapsedTasks = new Set(this.collapsedGradeTestTasks);
+    if (!collapsedTasks.delete(taskId)) collapsedTasks.add(taskId);
+    this.applyGradeTestColumnExpansion({ collapsedTasks });
+  }
+
+  toggleGradeTestItemColumns(taskId) {
+    const openItemGroups = new Set(this.openGradeTestItemGroups);
+    if (!openItemGroups.delete(taskId)) {
+      if (!this.gradeTestBulkItemExpansion) openItemGroups.clear();
+      openItemGroups.add(taskId);
+    }
+    this.applyGradeTestColumnExpansion({ openItemGroups, animateItems: true });
+  }
+
+  setAllGradeTestSubTasksExpanded(expanded) {
+    const buttons = this.refs.gradesEntryContent?.querySelectorAll("button[data-grade-test-toggle-subtasks]") || [];
+    const collapsedTasks = expanded ? new Set() : new Set(Array.from(buttons, (button) => button.dataset.gradeTestToggleSubtasks));
+    this.applyGradeTestColumnExpansion({ collapsedTasks });
+  }
+
+  setAllGradeTestItemsExpanded(expanded) {
+    const openItemGroups = new Set();
+    const collapsedTasks = new Set(this.collapsedGradeTestTasks);
+    if (expanded) {
+      const buttons = this.refs.gradesEntryContent?.querySelectorAll("button[data-grade-test-items]") || [];
+      for (const button of buttons) {
+        openItemGroups.add(button.dataset.gradeTestItems);
+        collapsedTasks.delete(button.closest("th").dataset.gradeTestParentTask);
       }
     }
-    if (this.collapsedGradeTestTasks.has(taskId)) {
-      this.collapsedGradeTestTasks.delete(taskId);
-    } else {
-      this.collapsedGradeTestTasks.add(taskId);
-    }
-    const collapsed = this.collapsedGradeTestTasks.has(taskId);
-    this.refs.gradesEntryContent?.querySelectorAll("[data-grade-test-parent-task]").forEach((cell) => {
-      if (cell.dataset.gradeTestParentTask === taskId) {
-        cell.hidden = collapsed || Boolean(cell.dataset.gradeTestItemOf
-          && cell.dataset.gradeTestItemOf !== this.openGradeTestItemGroup);
+    this.applyGradeTestColumnExpansion({ collapsedTasks, openItemGroups, bulkItems: expanded, animateItems: true });
+  }
+
+  isGradeTestColumnHidden(cell, collapsedTasks, openItemGroups) {
+    const { gradeTestParentTask, gradeTestItemOf } = cell.dataset;
+    return collapsedTasks?.has(gradeTestParentTask) === true || Boolean(gradeTestItemOf && !openItemGroups?.has(gradeTestItemOf));
+  }
+
+  applyGradeTestColumnExpansion({
+    collapsedTasks = this.collapsedGradeTestTasks,
+    openItemGroups = this.openGradeTestItemGroups,
+    bulkItems = this.gradeTestBulkItemExpansion,
+    animateItems = false,
+    reveal = false
+  }) {
+    const table = this.refs.gradesEntryContent?.querySelector(".grades-test-entry-table");
+    if (!table) return;
+    const cells = table.querySelectorAll("[data-grade-test-parent-task], [data-grade-test-item-of]");
+    if (!reveal) {
+      for (const cell of cells) {
+        if (cell.hidden || !this.isGradeTestColumnHidden(cell, collapsedTasks, openItemGroups)) continue;
+        const hidesSubTask = collapsedTasks?.has(cell.dataset.gradeTestParentTask);
+        const invalid = [...cell.querySelectorAll("input.invalid")].find((input) => hidesSubTask
+          ? input.dataset.gradeTestScore === "1" || (input.value.trim() && !parseGradeBeValue(input.value).valid)
+          : input.value.trim());
+        if (invalid) {
+          this.updateSidebarGradeTestExpansionState();
+          invalid.focus();
+          invalid.select();
+          return;
+        }
       }
-    });
-    this.refs.gradesEntryContent?.querySelectorAll("button[data-grade-test-toggle-subtasks]").forEach((button) => {
-      if (button.dataset.gradeTestToggleSubtasks !== taskId) return;
-      button.setAttribute("aria-expanded", String(!collapsed));
-      button.textContent = collapsed ? "▶" : "▼";
-    });
+    }
+    this.collapsedGradeTestTasks = collapsedTasks;
+    this.openGradeTestItemGroups = openItemGroups;
+    this.gradeTestBulkItemExpansion = bulkItems;
+    this.syncGradeTestColumnExpansion(table, cells, { animateItems });
+    this.updateSidebarGradeTestExpansionState();
     this.updateGradesEntryTableStickyScrollbar();
   }
 
-  toggleGradeTestItemColumns(taskId, { reveal = false } = {}) {
-    const root = this.refs.gradesEntryContent;
-    const openId = this.openGradeTestItemGroup;
-    const cells = [...(root?.querySelectorAll("[data-grade-test-item-of]") || [])];
-    if (openId && !reveal) {
-      const invalid = cells.filter((cell) => cell.dataset.gradeTestItemOf === openId && !cell.hidden)
-        .flatMap((cell) => [...cell.querySelectorAll("input.invalid")]).find((input) => input.value.trim());
-      if (invalid) {
-        invalid.focus();
-        invalid.select();
-        return;
+  syncGradeTestColumnExpansion(table, cells = table.querySelectorAll("[data-grade-test-parent-task], [data-grade-test-item-of]"), { animateItems = false } = {}) {
+    for (const cell of cells) {
+      const hidden = this.isGradeTestColumnHidden(cell, this.collapsedGradeTestTasks, this.openGradeTestItemGroups);
+      if (cell.hidden === hidden) continue;
+      if (cell.dataset.gradeTestItemOf) {
+        cell.classList.toggle("is-item-fading", animateItems);
+        cell.inert = hidden;
       }
+      cell.hidden = hidden;
     }
-    this.openGradeTestItemGroup = !reveal && openId === taskId ? null : taskId;
-    cells.forEach((cell) => {
-      cell.hidden = cell.dataset.gradeTestItemOf !== this.openGradeTestItemGroup
-        || this.collapsedGradeTestTasks?.has(cell.dataset.gradeTestParentTask) === true;
-    });
-    root?.querySelectorAll("[data-grade-test-items]").forEach((button) => {
-      button.setAttribute("aria-expanded", String(button.dataset.gradeTestItems === this.openGradeTestItemGroup));
-    });
-    this.updateGradesEntryTableStickyScrollbar();
+    for (const button of table.querySelectorAll("button[data-grade-test-toggle-subtasks]")) {
+      const collapsed = this.collapsedGradeTestTasks?.has(button.dataset.gradeTestToggleSubtasks) === true;
+      button.setAttribute("aria-expanded", String(!collapsed));
+      button.textContent = collapsed ? "▶" : "▼";
+    }
+    for (const button of table.querySelectorAll("button[data-grade-test-items]")) {
+      const expanded = !button.closest("th").hidden && this.openGradeTestItemGroups?.has(button.dataset.gradeTestItems) === true;
+      button.setAttribute("aria-expanded", String(expanded));
+    }
+  }
+
+  bindGradeTestItemFadeScrollbar(table) {
+    let scrollbarFrame = 0;
+    const scheduleScrollbarUpdate = (event) => {
+      if (event.propertyName !== "display" || !event.target.matches(".grade-test-item-col[hidden]") || scrollbarFrame) return;
+      scrollbarFrame = requestAnimationFrame(() => {
+        scrollbarFrame = 0;
+        if (table.isConnected) this.updateGradesEntryTableStickyScrollbar();
+      });
+    };
+    table.addEventListener("transitionend", scheduleScrollbarUpdate);
+    table.addEventListener("transitioncancel", scheduleScrollbarUpdate);
   }
 
   async showGradeTestItemsDialog(title, buildContent, okText = "Übernehmen", { validateOnRead = false, iconActions = false } = {}) {
@@ -25124,8 +25230,8 @@ class GradesApp {
       const header = document.createElement("div");
       header.className = "dialog-header app-editor-header";
       actions.classList.add("app-action-group");
-      this.setGradeTestItemActionIcon(cancel, "×", "Abbrechen");
-      this.setGradeTestItemActionIcon(ok, "✓", okText);
+      this.setGradeTestItemActionIcon(cancel, "❌", "Abbrechen");
+      this.setGradeTestItemActionIcon(ok, "✔️", okText);
       header.append(heading, actions);
       form.append(header, body);
     } else {
@@ -25155,70 +25261,123 @@ class GradesApp {
     button.dataset.tooltip = label;
   }
 
+  createGradeTestItemEditorButton(taskId, taskLabel, { hasItems, iconOnly = false }) {
+    const button = document.createElement("button");
+    const label = hasItems ? "Items bearbeiten" : "Item hinzufügen";
+    button.type = "button";
+    button.className = "ghost";
+    button.dataset.gradeTestManageItems = taskId;
+    button.setAttribute("aria-haspopup", "dialog");
+    button.setAttribute("aria-label", `${label} · ${taskLabel}`);
+    button.dataset.tooltip = label;
+    if (hasItems) {
+      const icon = document.createElement("span");
+      icon.className = "grade-test-item-edit-icon";
+      icon.setAttribute("aria-hidden", "true");
+      icon.textContent = "⚙︎";
+      if (!iconOnly) button.append("Items ");
+      button.append(icon);
+    } else {
+      button.textContent = "Item +";
+    }
+    return button;
+  }
+
+  buildGradeTestItemEditor(body, unit, usedIds, { startWithItem, focusInitially }) {
+    const list = document.createElement("div");
+    list.className = "grade-test-items-dialog-content";
+    const add = document.createElement("button");
+    add.type = "button";
+    add.className = "ghost grade-test-item-add";
+    this.setGradeTestItemActionIcon(add, "+", "Item hinzufügen");
+    const rows = [];
+    const addRow = (item) => {
+      const row = document.createElement("div");
+      row.className = "grade-test-item-edit-row";
+      const input = document.createElement("input");
+      input.type = "text";
+      input.required = true;
+      input.pattern = ".*\\S.*";
+      input.value = item?.title || "";
+      input.setAttribute("aria-label", `Bezeichnung für Item ${rows.length + 1}`);
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "ghost danger-action";
+      this.setGradeTestItemActionIcon(remove, "🗑️", "Item entfernen");
+      remove.addEventListener("click", () => {
+        const adjacentInput = row.nextElementSibling?.querySelector("input")
+          || row.previousElementSibling?.querySelector("input") || add;
+        row.remove();
+        adjacentInput.focus();
+      });
+      row.append(input, remove);
+      list.append(row);
+      rows.push({ row, input, item });
+      return input;
+    };
+    const items = unit.items || [];
+    items.forEach(addRow);
+    if (!items.length && startWithItem) addRow(null);
+    if (focusInitially) (rows[0]?.input || add).autofocus = true;
+    add.addEventListener("click", () => addRow(null).focus());
+    body.append(list, add);
+    return () => rows.filter(({ row }) => row.parentNode === list).map(({ input, item }) => {
+      const title = input.value.trim().replace(/\s+/g, " ");
+      if (!item) return { id: this.getNextGradeTestItemId(unit.id, usedIds), title, maxBe: null };
+      if (title === item.title) return item;
+      const { content, ...renamed } = item;
+      return { ...renamed, title };
+    });
+  }
+
   async editGradeTestItems(taskId) {
     const { draft } = this.getActiveGradeTestContext();
+    const tasks = normalizeGradeTestTasks(draft?.testTasks, { ensureDefault: false });
+    const taskIndex = tasks.findIndex((task) => task.id === taskId);
+    const task = tasks[taskIndex];
+    if (!task) return;
     const initialState = getGradeTestStructureEditState(draft);
-    const unit = getGradeTestTaskUnits(draft?.testTasks).find((task) => task.id === taskId);
-    if (!unit) return;
-    const existing = unit.items || [];
-    if (!existing.length && Object.values(draft.entries || {}).some((entry) => (
-      Object.hasOwn(normalizeGradeTestScores(entry.testScores), taskId)
-    ))) {
-      await this.showInfoMessage(`Aufgabe ${unit.label} enthält bereits BE2 als Gesamtwert.`,
+    const grouped = Boolean(task.subTasks?.length);
+    const units = getGradeTestTaskUnits(tasks).filter((unit) => (unit.parentId ?? unit.id) === taskId);
+    const scores = getHighestGradeTestScores(draft.entries);
+    const isLocked = (unit) => !unit.items?.length && scores.has(unit.id);
+    if (!grouped && isLocked(units[0])) {
+      await this.showInfoMessage(`Aufgabe ${taskIndex + 1} enthält bereits BE2 als Gesamtwert.`,
         "Feinbepunktung kann nicht angelegt werden");
       return;
     }
-    const usedIds = getGradeTestStructureIds(normalizeGradeTestTasks(draft.testTasks, { ensureDefault: false }));
-    const items = await this.showGradeTestItemsDialog(`Items bearbeiten · Aufgabe ${unit.label}`, (body) => {
-      const list = document.createElement("div");
-      list.className = "grade-test-items-dialog-content";
-      const add = document.createElement("button");
-      add.type = "button";
-      add.className = "ghost grade-test-item-add";
-      this.setGradeTestItemActionIcon(add, "+", "Item hinzufügen");
-      const rows = [];
-      const addRow = (item) => {
-        const row = document.createElement("div");
-        row.className = "grade-test-item-edit-row";
-        const input = document.createElement("input");
-        input.type = "text";
-        input.required = true;
-        input.pattern = ".*\\S.*";
-        input.value = item?.title || "";
-        input.autofocus = rows.length === 0;
-        input.setAttribute("aria-label", `Bezeichnung für Item ${rows.length + 1}`);
-        const remove = document.createElement("button");
-        remove.type = "button";
-        remove.className = "ghost danger-action";
-        this.setGradeTestItemActionIcon(remove, "🗑️", "Item entfernen");
-        remove.addEventListener("click", () => {
-          const adjacentInput = row.nextElementSibling?.querySelector("input")
-            || row.previousElementSibling?.querySelector("input") || add;
-          row.remove();
-          adjacentInput.focus();
-        });
-        row.append(input, remove);
-        list.append(row);
-        rows.push({ row, input, item });
-        return input;
-      };
-      existing.forEach(addRow);
-      if (!existing.length) addRow(null);
-      add.addEventListener("click", () => addRow(null).focus());
-      body.append(list, add);
-      return () => rows.filter(({ row }) => row.parentNode === list).map(({ input, item }) => {
-        const title = input.value.trim().replace(/\s+/g, " ");
-        if (!item) return { id: this.getNextGradeTestItemId(taskId, usedIds), title, maxBe: null };
-        if (title === item.title) return item;
-        const { content, ...renamed } = item;
-        return { ...renamed, title };
-      });
+    const usedIds = getGradeTestStructureIds(tasks);
+    const firstEditable = units.find((unit) => !isLocked(unit));
+    const updates = await this.showGradeTestItemsDialog(`Items bearbeiten · Aufgabe ${taskIndex + 1}`, (body) => {
+      const editors = new Map();
+      for (const unit of units) {
+        let container = body;
+        if (grouped) {
+          container = document.createElement("fieldset");
+          container.className = "grade-test-items-dialog-content grade-test-item-edit-group";
+          const heading = document.createElement("legend");
+          heading.textContent = `Teilaufgabe ${unit.label}`;
+          container.append(heading);
+          body.append(container);
+        }
+        if (isLocked(unit)) {
+          const message = document.createElement("p");
+          message.textContent = "BE2 ist bereits als Gesamtwert eingetragen.";
+          container.append(message);
+          continue;
+        }
+        editors.set(unit.id, this.buildGradeTestItemEditor(container, unit, usedIds, {
+          startWithItem: !grouped,
+          focusInitially: unit === firstEditable
+        }));
+      }
+      return () => new Map([...editors].map(([id, read]) => [id, read()]));
     }, "Übernehmen", { iconActions: true });
-    if (!items) return;
-    const removed = existing.filter((item) => !items.some((next) => next.id === item.id));
-    const anyRemovedScores = Object.values(draft.entries || {}).some((entry) => (
-      removed.some((item) => Object.hasOwn(normalizeGradeTestScores(entry.testScores), item.id))
-    ));
+    if (!updates?.size) return;
+    const anyRemovedScores = units.some((unit) => {
+      const items = updates.get(unit.id);
+      return items && unit.items?.some((item) => scores.has(item.id) && !items.some((next) => next.id === item.id));
+    });
     if (anyRemovedScores && !await this.showConfirmMessage("Die BE2 der entfernten Items werden gelöscht.", {
       title: "Bewertete Items entfernen", okText: "Items entfernen", dangerOk: true
     })) return;
@@ -25226,7 +25385,9 @@ class GradesApp {
       await this.showInfoMessage("Die BE-Leistung wurde inzwischen geändert. Bitte öffne die Items erneut.");
       return;
     }
-    if (!this.updateGradeTestTaskMetadata(taskId, "", () => ({ items }))) return;
+    const updateItems = (unit) => updates.has(unit.id) ? { ...unit, items: updates.get(unit.id) } : unit;
+    tasks[taskIndex] = grouped ? { ...task, subTasks: task.subTasks.map(updateItems) } : updateItems(task);
+    if (!this.updateGradeTestContextTasks(tasks)) return;
     this.markGradesEntryDraftDirty();
     this.renderGradesView();
     const button = [...(this.refs.gradesEntryContent?.querySelectorAll("[data-grade-test-manage-items]") || [])]
@@ -25267,7 +25428,6 @@ class GradesApp {
         cell.dataset.gradeTestTaskColumn = task.id;
         if (task.parentId) {
           cell.dataset.gradeTestParentTask = task.parentId;
-          cell.hidden = this.collapsedGradeTestTasks?.has(task.parentId) === true;
           cell.classList.add("grade-test-subtask-col");
           if (row === rows[0] && !task.itemOf) this.lockInheritedGradeSubTaskButtons(cell, task, tasks);
         } else {
@@ -25275,7 +25435,6 @@ class GradesApp {
         }
         if (task.itemOf) {
           cell.dataset.gradeTestItemOf = task.itemOf;
-          cell.hidden ||= this.openGradeTestItemGroup !== task.itemOf;
           cell.classList.add("grade-test-item-col");
         }
       });
@@ -25338,9 +25497,6 @@ class GradesApp {
           title.className = "grade-test-task-title grade-test-group-title";
           const toggle = makeButton("▼", `Teilaufgaben von Aufgabe ${index + 1} ein- oder ausklappen`, "gradeTestToggleSubtasks", task.id);
           toggle.classList.add("grade-test-toggle-subtasks");
-          const collapsed = this.collapsedGradeTestTasks?.has(task.id) === true;
-          toggle.textContent = collapsed ? "▶" : "▼";
-          toggle.setAttribute("aria-expanded", String(!collapsed));
           const label = document.createElement("span");
           label.className = "grade-test-task-number";
           label.textContent = String(index + 1);
@@ -25374,7 +25530,12 @@ class GradesApp {
           const subTaskActions = document.createElement("div");
           subTaskActions.className = "grade-test-group-subtask-actions";
           subTaskActions.append(makeSubTaskButton(task, index), merge);
-          head.append(title, actions, max, subTaskActions);
+          const itemActions = document.createElement("div");
+          itemActions.className = "grade-test-item-actions";
+          itemActions.append(this.createGradeTestItemEditorButton(task.id, `Aufgabe ${index + 1}`, {
+            hasItems: task.subTasks.some((child) => child.items?.length)
+          }));
+          head.append(title, actions, max, subTaskActions, itemActions);
           cell.append(head);
         } else if (rowIndex === rows.length - 1) {
           cell.dataset.gradeTestGroupAverage = "1";
@@ -25390,6 +25551,8 @@ class GradesApp {
         row.insertBefore(cell, firstChild);
       });
     });
+    this.syncGradeTestColumnExpansion(table);
+    this.bindGradeTestItemFadeScrollbar(table);
     this.updateGradeTestTaskGroupSummaries(table, tasks, entries, averageState);
   }
 
@@ -25830,7 +25993,8 @@ class GradesApp {
     if (this.gradeTestViewContextKey !== viewKey) {
       this.gradeTestViewContextKey = viewKey;
       this.collapsedGradeTestTasks = new Set();
-      this.openGradeTestItemGroup = null;
+      this.openGradeTestItemGroups = new Set();
+      this.gradeTestBulkItemExpansion = false;
     }
     const activeDraft = assessment
       ? this.getGradesEntryAssessmentDraft(assessment)
@@ -26018,34 +26182,28 @@ class GradesApp {
         ghost129.setAttribute("title", "Aufgabe entfernen");
         ghost129.textContent = "🗑️";
         gradeTestTaskHead119.append(ghost129);
-        const itemCount = task.items?.length || 0;
-        const itemActions = document.createElement("div");
-        itemActions.className = "grade-test-item-actions";
-        const manage = document.createElement("button");
-        manage.type = "button";
-        manage.className = "ghost";
-        manage.dataset.gradeTestManageItems = task.id;
-        const manageLabel = itemCount ? "Items bearbeiten" : "Item hinzufügen";
-        manage.setAttribute("aria-haspopup", "dialog");
-        manage.setAttribute("aria-label", `${manageLabel} · ${taskLabel}`);
-        manage.dataset.tooltip = manageLabel;
-        manage.textContent = itemCount ? "…" : "Item +";
-        if (itemCount) {
-          itemActions.setAttribute("role", "group");
-          itemActions.setAttribute("aria-label", `Items · ${taskLabel}`);
-          const toggle = document.createElement("button");
-          toggle.type = "button";
-          toggle.className = "ghost";
-          toggle.dataset.gradeTestItems = task.id;
-          toggle.setAttribute("aria-expanded", String(this.openGradeTestItemGroup === task.id));
-          const toggleIcon = document.createElement("span");
-          toggleIcon.className = "grade-test-item-toggle-icon";
-          toggleIcon.setAttribute("aria-hidden", "true");
-          toggle.append(toggleIcon, `Items (${itemCount})`);
-          itemActions.append(toggle);
+        const hasItems = Boolean(task.items?.length);
+        if (hasItems || !task.parentId) {
+          const itemActions = document.createElement("div");
+          itemActions.className = "grade-test-item-actions";
+          if (hasItems) {
+            itemActions.setAttribute("role", "group");
+            itemActions.setAttribute("aria-label", `Items · ${taskLabel}`);
+            const toggle = document.createElement("button");
+            toggle.type = "button";
+            toggle.className = "ghost";
+            toggle.dataset.gradeTestItems = task.id;
+            const toggleIcon = document.createElement("span");
+            toggleIcon.className = "grade-test-item-toggle-icon";
+            toggleIcon.setAttribute("aria-hidden", "true");
+            toggle.append(toggleIcon, "Items");
+            itemActions.append(toggle);
+          }
+          if (!task.parentId) {
+            itemActions.append(this.createGradeTestItemEditorButton(task.id, taskLabel, { hasItems, iconOnly: true }));
+          }
+          gradeTestTaskHead119.append(itemActions);
         }
-        itemActions.append(manage);
-        gradeTestTaskHead119.append(itemActions);
         gradeTestTaskHead119.append("\n");
         fragment.append(gradeTestTaskHead119);
         fragment.append("\n");
@@ -31483,7 +31641,8 @@ class GradesApp {
     if (normalized !== "entry") {
       this.gradesEntryDraft = null;
       this.gradesEntryEditSnapshot = null;
-      this.openGradeTestItemGroup = null;
+      this.openGradeTestItemGroups = new Set();
+      this.gradeTestBulkItemExpansion = false;
       this.clearGradesEntryDraftDirty();
     }
     this.hideGradePicker();
@@ -34059,6 +34218,7 @@ class GradesApp {
     this.updateSidebarGradeDeficitFollowUpButtonState();
     this.updateSidebarGradeSimulationButtonState();
     this.updateSidebarGradeAccommodationButtonState();
+    this.updateSidebarGradeTestExpansionState();
     this.renderSidebarFooterActions();
   }
 

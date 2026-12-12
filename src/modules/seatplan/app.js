@@ -5693,10 +5693,10 @@ import {
             applySeatPattern(ids, '≣ ≣');
           }
 
-          function applyGridDimensions(rows, cols, { rowOffset, colOffset }) {
+          function applyGridDimensions(rows, cols, { rowOffset, colOffset, removedRows, removedCols }) {
             const remapSeat = (id) => {
               const coords = getSeatCoordinates(id);
-              if (!coords) return null;
+              if (!coords || removedRows.has(coords.row) || removedCols.has(coords.column)) return null;
               const shifted = seatId(coords.row + rowOffset, coords.column + colOffset);
               return isSeatWithinBounds(shifted, rows, cols) ? shifted : null;
             };
@@ -5799,11 +5799,17 @@ import {
             return edge === 'top' || edge === 'bottom' ? els.gridDialogRows : els.gridDialogCols;
           }
 
+          function canChangeGridDialogEdge(input, action) {
+            return input.validity.valid && (action === 'remove'
+              ? input.valueAsNumber > 1
+              : input.valueAsNumber < MAX_GRID_SIZE);
+          }
+
           function renderGridDialogPreview() {
             if (!gridDialogDraft) return;
             if (els.gridDialogRows.validity.valid) gridDialogDraft.rows = els.gridDialogRows.valueAsNumber;
             if (els.gridDialogCols.validity.valid) gridDialogDraft.cols = els.gridDialogCols.valueAsNumber;
-            const { rows, cols, rowOffset, colOffset } = gridDialogDraft;
+            const { rows, cols, rowOffset, colOffset, removedRows, removedCols } = gridDialogDraft;
             const preview = els.gridDialogPreview;
             const width = cols * Math.min(18, 210 / Math.max(rows, cols));
             preview.parentElement.style.setProperty('--grid-preview-width', `${width}px`);
@@ -5814,36 +5820,51 @@ import {
             const cells = document.createDocumentFragment();
             for (let row = 1; row <= rows; row += 1) {
               for (let col = 1; col <= cols; col += 1) {
-                const id = seatId(row - rowOffset, col - colOffset);
+                const sourceRow = row - rowOffset;
+                const sourceCol = col - colOffset;
+                const isRemoved = removedRows.has(sourceRow) || removedCols.has(sourceCol);
+                const id = seatId(sourceRow, sourceCol);
                 const cell = document.createElement('span');
                 cell.className = 'grid-dialog-preview-cell';
-                cell.classList.toggle('is-active', state.activeSeats.has(id));
-                cell.classList.toggle('is-teacher', state.seats[id] === 'TEACHER');
+                cell.classList.toggle('is-active', !isRemoved && state.activeSeats.has(id));
+                cell.classList.toggle('is-teacher', !isRemoved && state.seats[id] === 'TEACHER');
                 cells.appendChild(cell);
               }
             }
             preview.replaceChildren(cells);
             els.gridDialogEdgeButtons.forEach(button => {
               const input = gridDialogInputForEdge(button.dataset.gridEdge);
-              button.disabled = !input.validity.valid || input.valueAsNumber >= MAX_GRID_SIZE;
+              button.disabled = !canChangeGridDialogEdge(input, button.dataset.gridEdgeAction);
             });
           }
 
-          function insertGridDialogEdge(edge) {
+          function changeGridDialogEdge(edge, action) {
             const input = gridDialogInputForEdge(edge);
-            if (!gridDialogDraft || !input.validity.valid || input.valueAsNumber >= MAX_GRID_SIZE) return;
-            input.valueAsNumber += 1;
-            const leading = edge === 'top' || edge === 'left';
-            if (leading !== state.perspectiveFlipped) {
-              const offset = input === els.gridDialogRows ? 'rowOffset' : 'colOffset';
-              gridDialogDraft[offset] += 1;
+            if (!gridDialogDraft || !canChangeGridDialogEdge(input, action)) return;
+            const leading = (edge === 'top' || edge === 'left') !== state.perspectiveFlipped;
+            const isRow = input === els.gridDialogRows;
+            const offset = isRow ? 'rowOffset' : 'colOffset';
+            const delta = action === 'remove' ? -1 : 1;
+            if (action === 'remove') {
+              const removed = isRow ? gridDialogDraft.removedRows : gridDialogDraft.removedCols;
+              const index = leading ? 1 : input.valueAsNumber;
+              removed.add(index - gridDialogDraft[offset]);
             }
+            input.valueAsNumber += delta;
+            if (leading) gridDialogDraft[offset] += delta;
             renderGridDialogPreview();
           }
 
           function showGridDialog() {
             if (!els.gridDialog || els.gridDialog.open) return;
-            gridDialogDraft = { rows: state.gridRows, cols: state.gridCols, rowOffset: 0, colOffset: 0 };
+            gridDialogDraft = {
+              rows: state.gridRows,
+              cols: state.gridCols,
+              rowOffset: 0,
+              colOffset: 0,
+              removedRows: new Set(),
+              removedCols: new Set(),
+            };
             els.gridDialogRows.value = state.gridRows;
             els.gridDialogCols.value = state.gridCols;
             renderGridDialogPreview();
@@ -10943,7 +10964,7 @@ import {
             els.gridDialogRows.addEventListener('input', renderGridDialogPreview);
             els.gridDialogCols.addEventListener('input', renderGridDialogPreview);
             els.gridDialogEdgeButtons.forEach(button => {
-              button.addEventListener('click', () => insertGridDialogEdge(button.dataset.gridEdge));
+              button.addEventListener('click', () => changeGridDialogEdge(button.dataset.gridEdge, button.dataset.gridEdgeAction));
             });
             els.gridDialogForm.addEventListener('submit', e => {
               e.preventDefault();

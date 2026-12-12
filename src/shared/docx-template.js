@@ -1913,7 +1913,7 @@ function getWordTableRowFormatting(doc, table, headerCells, replacements) {
   if (!replacement) return null;
   const numberColumn = findWordTableHeaderColumnIndex(headerCells, replacement.targetRowHeader);
   if (numberColumn < 0) return null;
-  const { mergeHeaders, mergedRows, shadedRows, fill } = replacement.targetRowFormatting;
+  const { mergeHeaders, mergedRows, shadedRows, fill, legacyFills = [] } = replacement.targetRowFormatting;
   const start = findWordTableHeaderColumnIndex(headerCells, mergeHeaders[0]);
   const end = findWordTableHeaderColumnIndex(headerCells, mergeHeaders[1]);
   const namespace = getWordNamespace(doc);
@@ -1926,11 +1926,11 @@ function getWordTableRowFormatting(doc, table, headerCells, replacements) {
   const getRows = () => getWordTableSectionTargetRows(
     getChildElementsByLocalName(table, "tr").slice(1), numberColumn, replacement.targetSectionEndText
   )?.rows || [];
-  return { numberColumn, columnCount: headerCells.length, merge, mergedRows, shadedRows, fill, getRows };
+  return { numberColumn, columnCount: headerCells.length, merge, mergedRows, shadedRows, fill, legacyFills, getRows };
 }
 
 function resetWordTableRowFormatting(doc, formatting) {
-  const { merge, fill, columnCount, numberColumn, getRows } = formatting;
+  const { merge, fill, legacyFills, columnCount, numberColumn, getRows } = formatting;
   const namespace = getWordNamespace(doc);
   let taskCells = [];
   for (const row of getRows()) {
@@ -1956,8 +1956,10 @@ function resetWordTableRowFormatting(doc, formatting) {
         const properties = getChildElementsByLocalName(cell, "tcPr")[0];
         return getChildElementsByLocalName(properties, "shd")[0];
       });
-      if (shades.every((shade) => shade?.getAttributeNS(namespace, "fill") === fill
-        && !shade.hasAttributeNS(namespace, "themeFill"))) {
+      const previousFill = shades[0]?.getAttributeNS(namespace, "fill");
+      if (previousFill && (previousFill === fill || legacyFills.includes(previousFill))
+        && shades.every((shade) => shade?.getAttributeNS(namespace, "fill") === previousFill
+          && !shade.hasAttributeNS(namespace, "themeFill"))) {
         shades.forEach((shade) => shade.remove());
       }
     } else {

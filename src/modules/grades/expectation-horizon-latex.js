@@ -3,8 +3,13 @@ import { formatGradeSubTaskLetter } from "../../shared/school-data/grade-test-ta
 const EXPECTATION_HORIZON_LATEX_SOLUTION_START = "\uE000";
 const EXPECTATION_HORIZON_LATEX_SOLUTION_END = "\uE001";
 const EXPECTATION_HORIZON_LATEX_LINE_BREAK = "\uE002";
-const EXPECTATION_HORIZON_LATEX_MARKER_PATTERN = /[\uE000-\uE002]/g;
+const EXPECTATION_HORIZON_LATEX_INLINE_SOLUTION_START = "\uE003";
+const EXPECTATION_HORIZON_LATEX_INLINE_SOLUTION_END = "\uE004";
+const EXPECTATION_HORIZON_LATEX_MARKER_PATTERN = /[\uE000-\uE004]/g;
 const EXPECTATION_HORIZON_LATEX_TASK_ARGUMENT_DELIMITERS = { "[": "]", "(": ")", "{": "}" };
+const EXPECTATION_HORIZON_LATEX_CHECKBOX = /\\squareX\s*\{\s*([WF])\s*\}/;
+const EXPECTATION_HORIZON_LATEX_TEXT_CHECKBOXES = new RegExp(EXPECTATION_HORIZON_LATEX_CHECKBOX.source, "g");
+const EXPECTATION_HORIZON_LATEX_MATH_CHECKBOX = new RegExp(`^${EXPECTATION_HORIZON_LATEX_CHECKBOX.source}$`);
 
 function findExpectationHorizonLatexMatchingBrace(text, openIndex) {
   let depth = 0;
@@ -174,12 +179,13 @@ export function stripExpectationHorizonLatexComments(text) {
   return String(text || "").replace(/\\[^\n]|%[^\n]*/g, (token) => token.startsWith("%") ? "" : token);
 }
 
-function scanExpectationHorizonLatexTaskLists(source, collectSolutions = false) {
+function scanExpectationHorizonLatexTaskLists(source, options) {
   const tokens = /\\(?:(begin|end)\s*\{([^{}\s]+)\}|([a-zA-Z]+)\*?|[^\n])|\$\$?|[{}]/g;
   const parts = [[]];
   const itemRanges = [[]];
   const environments = [];
   const solutionLists = [];
+  const standaloneLists = [];
   let cursor = 0;
   let braceDepth = 0;
   let mathEnd = "";
@@ -195,11 +201,16 @@ function scanExpectationHorizonLatexTaskLists(source, collectSolutions = false) 
     partLength = start + end - cursor;
     if (inTask) itemRanges.at(-1).push([start, partLength]);
   };
-  const collectSolutionList = (start, content, end) => {
+  const collectSolutionList = (start, content, end, command) => {
     const list = scanExpectationHorizonLatexTaskLists(content);
     if (!list.closedTaskList) return;
+    const solution = { parts: list.parts, itemRanges: list.itemRanges, command };
+    if (!foundTask) {
+      standaloneLists.push({ ...solution, start, end });
+      return;
+    }
     append(start);
-    solutionLists.push(list.parts);
+    solutionLists.push(solution);
     cursor = end;
   };
   for (const match of source.matchAll(tokens)) {
@@ -222,16 +233,20 @@ function scanExpectationHorizonLatexTaskLists(source, collectSolutions = false) 
     const atTop = environments.length === 0;
     const insideTopTaskList = environments.length === 1 && environments[0] === "tasks";
     const tokenEnd = match.index + token.length;
-    if (collectSolutions && closedTaskList && foundTask) {
-      if (atTop && (command === "liniert" || command === "lsg")) {
-        const argument = readExpectationHorizonLatexSolutionArgument(source, tokenEnd);
-        if (argument) collectSolutionList(match.index, argument.content, argument.end);
-      }
+    const followsTaskList = closedTaskList && foundTask;
+    if (options && atTop && (
+      (command === "liniert" && (followsTaskList || !foundTask))
+      || (command === "lsg" && followsTaskList && options.includeSolutions === true)
+    )) {
+      const argument = readExpectationHorizonLatexSolutionArgument(source, tokenEnd);
+      if (argument) collectSolutionList(match.index, argument.content, argument.end, command);
+    }
+    if (followsTaskList && options?.includeSolutions === true) {
       if (atTop && boundary === "begin" && environment === "lsg") {
         solutionEnvironment = { start: match.index, contentStart: skipExpectationHorizonLatexOptionalArguments(source, tokenEnd) };
       }
       if (solutionEnvironment && boundary === "end" && environment === "lsg" && environments.length === 1 && environments[0] === "lsg") {
-        collectSolutionList(solutionEnvironment.start, source.slice(solutionEnvironment.contentStart, match.index), tokenEnd);
+        collectSolutionList(solutionEnvironment.start, source.slice(solutionEnvironment.contentStart, match.index), tokenEnd, "lsg");
         solutionEnvironment = null;
       }
     }
@@ -265,8 +280,9 @@ function scanExpectationHorizonLatexTaskLists(source, collectSolutions = false) 
   append(source.length);
   return {
     parts: foundTask ? parts.map((part) => part.join("\n")) : [],
-    itemRanges,
+    itemRanges: foundTask ? itemRanges : [],
     solutionLists,
+    standaloneLists,
     closedTaskList
   };
 }
@@ -276,16 +292,37 @@ export function splitExpectationHorizonLatexSubTasks(source, options = {}) {
 }
 
 export function inspectExpectationHorizonLatexSubTasks(source, options = {}) {
-  const { parts, itemRanges, solutionLists } = scanExpectationHorizonLatexTaskLists(source, options.includeSolutions === true);
-  for (const solutions of solutionLists) {
+  const { parts, itemRanges, solutionLists, standaloneLists } = scanExpectationHorizonLatexTaskLists(source, options);
+  const appendSolution = (index, solution, ranges, command) => {
+    const prefix = `\n\\${command}{`;
+    if (command === "liniert") {
+      const offset = parts[index].length + prefix.length;
+      itemRanges[index].push(...ranges.map(([start, end]) => [offset + start, offset + end]));
+    }
+    parts[index] += `${prefix}${solution}}`;
+  };
+  if (!parts.length) {
+    let cursor = 0;
+    for (const list of standaloneLists) {
+      const hasItems = list.parts.some((part, index) => findExpectationHorizonLatexItemLists(part, list.itemRanges[index]).length);
+      if (!hasItems) continue;
+      list.parts.forEach((solution, index) => {
+        parts.push(index === 0 ? source.slice(cursor, list.start) : "");
+        itemRanges.push([]);
+        appendSolution(parts.length - 1, solution, list.itemRanges[index], list.command);
+      });
+      cursor = list.end;
+    }
+    if (parts.length) parts[parts.length - 1] += `\n${source.slice(cursor)}`;
+  }
+  for (const { parts: solutions, itemRanges: solutionRanges, command } of solutionLists) {
     if (solutions.length !== parts.length) {
+      if (options.includeSolutions !== true) continue;
       const taskLabel = parts.length === 1 ? "Teilaufgabe" : "Teilaufgaben";
       const solutionLabel = solutions.length === 1 ? "Lösungseintrag" : "Lösungseinträge";
       throw new Error(`Aufgabe ${options.taskNumber ?? 1} enthält ${parts.length} ${taskLabel} und ${solutions.length} ${solutionLabel}. Bitte die LaTeX-Listen abgleichen.`);
     }
-    solutions.forEach((solution, index) => {
-      parts[index] += `\n\\lsg{${solution}}`;
-    });
+    solutions.forEach((solution, index) => appendSolution(index, solution, solutionRanges[index], command));
   }
   return { parts, itemRanges };
 }
@@ -355,8 +392,9 @@ function scanExpectationHorizonLatexItemLists(source, insideLiniert) {
   return lists;
 }
 
-export function findExpectationHorizonLatexItemLists(source) {
-  return scanExpectationHorizonLatexItemLists(source, false);
+export function findExpectationHorizonLatexItemLists(source, ranges) {
+  const lists = scanExpectationHorizonLatexItemLists(source, false);
+  return ranges ? lists.filter(({ start, end }) => ranges.some(([from, to]) => start >= from && end <= to)) : lists;
 }
 
 function readExpectationHorizonLatexSolutionArgument(source, start) {
@@ -373,27 +411,104 @@ function readExpectationHorizonLatexSolutionArgument(source, start) {
   };
 }
 
-function processExpectationHorizonLatexSolutionCommands(text, includeSolutions) {
+function processExpectationHorizonLatexSolutionCommands(text, includeSolutions, { inline = false } = {}) {
   const source = String(text || "");
-  const commandPattern = includeSolutions ? /\\(?:lsg|liniert)(?![a-zA-Z])/g : /\\liniert(?![a-zA-Z])/g;
+  const commandPattern = inline
+    ? /\\luecke(?![a-zA-Z])/g
+    : (includeSolutions ? /\\(?:lsg|liniert)(?![a-zA-Z])/g : /\\liniert(?![a-zA-Z])/g);
+  const startMarker = inline ? EXPECTATION_HORIZON_LATEX_INLINE_SOLUTION_START : EXPECTATION_HORIZON_LATEX_SOLUTION_START;
+  const endMarker = inline ? EXPECTATION_HORIZON_LATEX_INLINE_SOLUTION_END : EXPECTATION_HORIZON_LATEX_SOLUTION_END;
   let result = "";
   let cursor = 0;
+  let mathStart = null;
+  let mathEnd = null;
+  let mathCursor = 0;
   for (const match of source.matchAll(commandPattern)) {
     const index = match.index;
-    if (index < cursor) {
+    if (index < cursor || isExpectationHorizonLatexEscapedAt(source, index)) {
       continue;
     }
     const argument = readExpectationHorizonLatexSolutionArgument(source, index + match[0].length);
     if (!argument) {
       continue;
     }
+    while (inline && mathCursor <= index) {
+      mathStart = findExpectationHorizonLatexMathStart(source, mathCursor);
+      mathEnd = findExpectationHorizonLatexMathEnd(source, mathStart);
+      mathCursor = mathEnd?.after ?? source.length;
+    }
+    const insideMath = mathEnd && mathStart.index < index && argument.end <= mathEnd.index;
     result += source.slice(cursor, index);
-    result += includeSolutions
-      ? EXPECTATION_HORIZON_LATEX_SOLUTION_START
-      + argument.content
-      + EXPECTATION_HORIZON_LATEX_SOLUTION_END
-      : " ";
+    if (includeSolutions) {
+      result += insideMath ? `{${argument.content}}` : startMarker + argument.content + endMarker;
+    } else {
+      result += " ";
+    }
     cursor = argument.end;
+  }
+  return result + source.slice(cursor);
+}
+
+function formatExpectationHorizonLatexTableRows(source) {
+  const tokens = /\\(?:\\\*?|[^\n])|\$\$?|[{}&]/g;
+  const rows = [];
+  let cells = [];
+  let cellStart = 0;
+  let braceDepth = 0;
+  let mathEnd = "";
+  const addCell = (end) => cells.push(source.slice(cellStart, end).replace(/\s+/g, " ").trim());
+  const addRow = () => {
+    const [statement, ...options] = cells.filter(Boolean);
+    if (statement) rows.push(options.length ? `${statement} – ${options.join(" · ")}` : statement);
+    cells = [];
+  };
+  for (const match of source.matchAll(tokens)) {
+    if (match.index < cellStart) continue;
+    const [token] = match;
+    if (mathEnd) {
+      if (token === mathEnd) mathEnd = "";
+      continue;
+    }
+    if (token.startsWith("$") || token === "\\(" || token === "\\[") {
+      mathEnd = token === "\\(" ? "\\)" : token === "\\[" ? "\\]" : token;
+    } else if (token === "{" || token === "}") {
+      braceDepth += token === "{" ? 1 : -1;
+    } else if (!braceDepth && token === "&") {
+      addCell(match.index);
+      cellStart = match.index + token.length;
+    } else if (!braceDepth && token.startsWith("\\\\")) {
+      addCell(match.index);
+      addRow();
+      cellStart = skipExpectationHorizonLatexOptionalArguments(source, match.index + token.length);
+    }
+  }
+  addCell(source.length);
+  addRow();
+  return rows.join("\n");
+}
+
+function formatExpectationHorizonLatexTables(source) {
+  const boundaries = /\\(begin|end)\s*\{tabular\}/g;
+  let result = "";
+  let cursor = 0;
+  let depth = 0;
+  let opening = null;
+  for (const match of source.matchAll(boundaries)) {
+    if (isExpectationHorizonLatexEscapedAt(source, match.index)) continue;
+    if (match[1] === "begin") {
+      opening = depth === 0 ? match : null;
+      depth += 1;
+      continue;
+    }
+    if (!depth) continue;
+    depth -= 1;
+    if (depth || !opening) continue;
+    const body = source.slice(opening.index + opening[0].length, match.index);
+    const specification = body.slice(skipExpectationHorizonLatexOptionalArguments(body, 0)).trimStart();
+    const end = specification.startsWith("{") ? findExpectationHorizonLatexMatchingBrace(specification, 0) : -1;
+    if (end < 0) continue;
+    result += `${source.slice(cursor, opening.index)}\n${formatExpectationHorizonLatexTableRows(specification.slice(end + 1))}\n`;
+    cursor = match.index + match[0].length;
   }
   return result + source.slice(cursor);
 }
@@ -454,9 +569,11 @@ function preprocessExpectationHorizonLatexTask(text, includeSolutions = false) {
     result = removeExpectationHorizonLatexCommandWithArguments(result, "lsg");
   }
   result = processExpectationHorizonLatexSolutionCommands(result, includeSolutions);
+  result = processExpectationHorizonLatexSolutionCommands(result, includeSolutions, { inline: true });
   result = removeExpectationHorizonLatexEnvironmentWithContent(result, "tikzpicture");
   result = stripExpectationHorizonLatexEnvironmentMarkers(result, "minipage");
   result = removeExpectationHorizonLatexCommandWithArguments(result, "includegraphics");
+  result = formatExpectationHorizonLatexTables(result);
   result = formatExpectationHorizonLatexLists(result);
   return normalizeExpectationHorizonLatexCellText(result)
     .split("\n")
@@ -549,28 +666,36 @@ function splitExpectationHorizonLatexMathPieces(text) {
 
 function splitExpectationHorizonLatexSolutionSegments(text) {
   const segments = [];
-  let depth = 0;
+  let blockDepth = 0;
+  let inlineDepth = 0;
   let current = "";
   const flush = () => {
     if (!current) {
       return;
     }
-    const solution = depth > 0;
+    const blockSolution = blockDepth > 0;
+    const solution = blockSolution || inlineDepth > 0;
     const previous = segments[segments.length - 1];
-    if (previous && previous.solution === solution) {
+    if (previous && previous.solution === solution && previous.blockSolution === blockSolution) {
       previous.text += current;
     } else {
-      segments.push({ text: current, solution });
+      segments.push({ text: current, solution, blockSolution });
     }
     current = "";
   };
   for (const char of String(text || "")) {
     if (char === EXPECTATION_HORIZON_LATEX_SOLUTION_START) {
       flush();
-      depth += 1;
+      blockDepth += 1;
     } else if (char === EXPECTATION_HORIZON_LATEX_SOLUTION_END) {
       flush();
-      depth = Math.max(0, depth - 1);
+      blockDepth = Math.max(0, blockDepth - 1);
+    } else if (char === EXPECTATION_HORIZON_LATEX_INLINE_SOLUTION_START) {
+      flush();
+      inlineDepth += 1;
+    } else if (char === EXPECTATION_HORIZON_LATEX_INLINE_SOLUTION_END) {
+      flush();
+      inlineDepth = Math.max(0, inlineDepth - 1);
     } else {
       current += char;
     }
@@ -596,6 +721,8 @@ function cleanExpectationHorizonLatexSegment(text, options = {}) {
   const cleaned = result
     .replace(/\\begin\{[^}]+\}/g, " ")
     .replace(/\\end\{[^}]+\}/g, " ")
+    .replace(EXPECTATION_HORIZON_LATEX_TEXT_CHECKBOXES, (command, status) => formatExpectationHorizonLatexCheckbox(status, options.includeSolutions))
+    .replace(/\\&/g, "&")
     .replace(/\\[a-zA-Z]+\*?(?:\s*\[[^\]]*\]|\s*\{[^{}]*\})*/g, " ")
     .replace(/\\./g, " ")
     .replace(/[{}]/g, "");
@@ -606,6 +733,10 @@ function cleanExpectationHorizonLatexSegment(text, options = {}) {
     return `${prefix}${normalized}${suffix}`;
   }
   return normalized;
+}
+
+function formatExpectationHorizonLatexCheckbox(status, includeSolutions) {
+  return includeSolutions && status === "W" ? "☒" : "☐";
 }
 
 function appendExpectationHorizonLatexTaskRun(runs, text, options = {}) {
@@ -706,20 +837,22 @@ function trimExpectationHorizonLatexTaskRuns(runs) {
 export function cleanExpectationHorizonLatexTask(text, options = {}) {
   const includeSolutions = options.includeSolutions === true;
   const runs = [];
-  let lastContentWasSolution = false;
+  let lastContentWasBlockSolution = false;
   let pendingBreak = false;
+  let pendingList = "";
   const source = preprocessExpectationHorizonLatexTask(text, includeSolutions);
   splitExpectationHorizonLatexSolutionSegments(source).forEach((segment) => {
     const italic = includeSolutions && !segment.solution;
-    const leadingBreak = segment.solution || lastContentWasSolution;
+    const leadingBreak = segment.blockSolution !== lastContentWasBlockSolution;
     let segmentHasContent = false;
-    let pendingList = "";
+    if (leadingBreak) pendingList = "";
     const startsParagraph = () => runs.length > 0
       && ((leadingBreak && !segmentHasContent) || Boolean(pendingList) || pendingBreak);
     const pieces = splitExpectationHorizonLatexMathPieces(segment.text);
     const preserveMathSpacing = pieces.some((piece) => piece.math);
     pieces.forEach((piece) => {
-      if (piece.math) {
+      const checkbox = piece.math ? piece.text.trim().match(EXPECTATION_HORIZON_LATEX_MATH_CHECKBOX) : null;
+      if (piece.math && !checkbox) {
         const formula = String(piece.text || "").replace(EXPECTATION_HORIZON_LATEX_MARKER_PATTERN, " ").trim();
         if (!formula) {
           return;
@@ -735,7 +868,9 @@ export function cleanExpectationHorizonLatexTask(text, options = {}) {
         segmentHasContent = true;
         return;
       }
-      const cleaned = cleanExpectationHorizonLatexSegment(piece.text, { trim: !preserveMathSpacing });
+      const cleaned = checkbox
+        ? formatExpectationHorizonLatexCheckbox(checkbox[1], includeSolutions)
+        : cleanExpectationHorizonLatexSegment(piece.text, { trim: !preserveMathSpacing, includeSolutions });
       if (!cleaned) {
         return;
       }
@@ -776,7 +911,7 @@ export function cleanExpectationHorizonLatexTask(text, options = {}) {
       });
     });
     if (segmentHasContent) {
-      lastContentWasSolution = segment.solution;
+      lastContentWasBlockSolution = segment.blockSolution;
     }
   });
   return { runs: trimExpectationHorizonLatexTaskRuns(runs) };

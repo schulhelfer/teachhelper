@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { openDomBrowser } from './helpers/dom-browser.mjs';
 
-test('Rastervorschau fügt an jeder sichtbaren Kante eine leere Zeile oder Spalte ein', { timeout: 60000 }, async (t) => {
+test('Rastervorschau fügt an jeder sichtbaren Kante Zeilen und Spalten hinzu oder entfernt sie', { timeout: 60000 }, async (t) => {
   const evaluate = await openDomBrowser(t, { viewport: { width: 800, height: 640 } });
   await evaluate(async () => {
     const frame = document.createElement('iframe');
@@ -33,7 +33,7 @@ test('Rastervorschau fügt an jeder sichtbaren Kante eine leere Zeile oder Spalt
         while (input.files.length) await new Promise(resolve => setTimeout(resolve, 16));
       },
       open: () => query('#adjust-grid').click(),
-      button: edge => query(`[data-grid-edge="${edge}"]`),
+      button: (edge, action = 'add') => query(`[data-grid-edge="${edge}"][data-grid-edge-action="${action}"]`),
       dimensions: () => ['rows', 'cols'].map(axis => query(`#grid-dialog-${axis}`).valueAsNumber),
       setDimension(axis, value) {
         const input = query(`#grid-dialog-${axis}`);
@@ -45,7 +45,8 @@ test('Rastervorschau fügt an jeder sichtbaren Kante eine leere Zeile oder Spalt
     };
   });
 
-  for (const [edges, flipped, dimensions, offset] of [
+  const originalSeats = [[2, 2, 'TEACHER'], [2, 4, null], [4, 4, 'a'], [4, 5, 'b']];
+  for (const [edges, flipped, dimensions, offset, action = 'add'] of [
     [['top'], false, [5, 5], [1, 0]],
     [['bottom'], false, [5, 5], [0, 0]],
     [['left'], false, [4, 6], [0, 1]],
@@ -53,13 +54,19 @@ test('Rastervorschau fügt an jeder sichtbaren Kante eine leere Zeile oder Spalt
     [['top', 'left', 'bottom', 'right', 'top'], false, [7, 7], [2, 1]],
     [['top', 'left'], true, [5, 6], [0, 0]],
     [['bottom', 'right'], true, [5, 6], [1, 1]],
+    [['top'], false, [3, 5], [-1, 0], 'remove'],
+    [['bottom'], false, [3, 5], [0, 0], 'remove'],
+    [['left'], false, [4, 4], [0, -1], 'remove'],
+    [['right'], false, [4, 4], [0, 0], 'remove'],
+    [['top', 'left'], true, [3, 4], [0, 0], 'remove'],
+    [['bottom', 'right'], true, [3, 4], [-1, -1], 'remove'],
   ]) {
-    const result = await evaluate(async ({ edges, flipped }) => {
+    const result = await evaluate(async ({ edges, flipped, action }) => {
       const { query, loadPlan, open, button, dimensions, seats, savedCellCount } = window.gridDialogTest;
       await loadPlan();
       if (query('#grid').classList.contains('perspective-flipped') !== flipped) query('#toggle-perspective').click();
       open();
-      for (const edge of edges) button(edge).click();
+      for (const edge of edges) button(edge, action).click();
       const [rows, cols] = dimensions();
       const cells = [...query('#grid-dialog-preview').children];
       const previewSeats = cells.flatMap((cell, index) => cell.classList.contains('is-active')
@@ -70,21 +77,52 @@ test('Rastervorschau fügt an jeder sichtbaren Kante eine leere Zeile oder Spalt
       const merge = query('#grid .grid-link.merged');
       return {
         dimensions: [rows, cols], previewSeats, previewFlipped, beforeSave,
-        afterSave: savedCellCount(), seats: seats(), merged: [merge?.dataset.a, merge?.dataset.b],
+        afterSave: savedCellCount(), seats: seats(), merged: merge ? [merge.dataset.a, merge.dataset.b] : null,
       };
-    }, { edges, flipped });
+    }, { edges, flipped, action });
 
     const [rowOffset, colOffset] = offset;
-    const shift = (row, col) => `${row + rowOffset}-${col + colOffset}`;
-    const expected = [[shift(2, 2), 'TEACHER'], [shift(2, 4), null], [shift(4, 4), 'a'], [shift(4, 5), 'b']];
+    const [rows, cols] = dimensions;
+    const expected = originalSeats
+      .map(([row, col, occupant]) => [row + rowOffset, col + colOffset, occupant])
+      .filter(([row, col]) => row >= 1 && row <= rows && col >= 1 && col <= cols)
+      .map(([row, col, occupant]) => [`${row}-${col}`, occupant]);
+    const mergedSeats = expected.filter(([, occupant]) => occupant === 'a' || occupant === 'b').map(([id]) => id);
     assert.deepEqual(result.dimensions, dimensions);
     assert.deepEqual(result.previewSeats, expected.map(([id, occupant]) => [id, occupant === 'TEACHER']));
     assert.equal(result.previewFlipped, flipped);
     assert.equal(result.beforeSave, 20);
     assert.equal(result.afterSave, dimensions[0] * dimensions[1]);
     assert.deepEqual(result.seats, expected);
-    assert.deepEqual(result.merged, [shift(4, 4), shift(4, 5)]);
+    assert.deepEqual(result.merged, mergedSeats.length === 2 ? mergedSeats : null);
   }
+
+  const replacedEdge = await evaluate(async () => {
+    const { query, loadPlan, open, button, dimensions, seats } = window.gridDialogTest;
+    await loadPlan();
+    if (query('#grid').classList.contains('perspective-flipped')) query('#toggle-perspective').click();
+    open();
+    button('right', 'remove').click();
+    button('right').click();
+    const preview = query('#grid-dialog-preview');
+    const replacementIsEmpty = !preview.lastElementChild.classList.contains('is-active');
+    const restoredDimensions = dimensions();
+    query('#grid-dialog-form').requestSubmit();
+    return {
+      replacementIsEmpty,
+      restoredDimensions,
+      seats: seats(),
+      merged: Boolean(query('#grid .grid-link.merged')),
+      unseated: Boolean(query('#unseated [data-sid="b"]')),
+    };
+  });
+  assert.deepEqual(replacedEdge, {
+    replacementIsEmpty: true,
+    restoredDimensions: [4, 5],
+    seats: [['2-2', 'TEACHER'], ['2-4', null], ['4-4', 'a']],
+    merged: false,
+    unseated: true,
+  });
 
   const editing = await evaluate(async () => {
     const { query, loadPlan, open, button, dimensions, setDimension, savedCellCount } = window.gridDialogTest;
@@ -93,24 +131,29 @@ test('Rastervorschau fügt an jeder sichtbaren Kante eine leere Zeile oder Spalt
     setDimension('rows', 19);
     setDimension('cols', 19);
     const view = query('#grid-dialog').ownerDocument.defaultView;
-    const reachable = ['top', 'left', 'right', 'bottom'].every(edge => {
-      const bounds = button(edge).getBoundingClientRect();
-      return !button(edge).disabled && bounds.width >= 40 && bounds.height >= 40
+    const edges = ['top', 'left', 'right', 'bottom'];
+    const buttons = edges.flatMap(edge => [button(edge), button(edge, 'remove')]);
+    const reachable = buttons.every(control => {
+      const bounds = control.getBoundingClientRect();
+      return !control.disabled && bounds.width >= 40 && bounds.height >= 40
         && bounds.left >= 0 && bounds.right <= view.innerWidth && bounds.top >= 0 && bounds.bottom <= view.innerHeight;
     });
     button('right').click();
     button('bottom').click();
-    const limit = ['top', 'left', 'right', 'bottom'].every(edge => button(edge).disabled);
+    const limit = edges.every(edge => button(edge).disabled && !button(edge, 'remove').disabled);
     const previewCells = query('#grid-dialog-preview').childElementCount;
+    setDimension('rows', 1);
+    setDimension('cols', 1);
+    const minimumLimit = edges.every(edge => !button(edge).disabled && button(edge, 'remove').disabled);
     query('#grid-dialog-cancel').click();
     open();
     const afterCancel = dimensions();
     const unchangedCells = savedCellCount();
     await Promise.resolve();
     button('top').focus();
-    return { reachable, limit, previewCells, afterCancel, unchangedCells };
+    return { reachable, limit, minimumLimit, previewCells, afterCancel, unchangedCells };
   });
-  assert.deepEqual(editing, { reachable: true, limit: true, previewCells: 400, afterCancel: [4, 5], unchangedCells: 20 });
+  assert.deepEqual(editing, { reachable: true, limit: true, minimumLimit: true, previewCells: 400, afterCancel: [4, 5], unchangedCells: 20 });
 
   await evaluate.dispatchKeyEvent({ type: 'keyDown', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });
   await evaluate.dispatchKeyEvent({ type: 'keyUp', key: ' ', code: 'Space', windowsVirtualKeyCode: 32 });

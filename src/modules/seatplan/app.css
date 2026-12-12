@@ -2148,10 +2148,19 @@
           filter: none;
         }
 
-        [data-grid-edge="top"] { grid-area: top; }
-        [data-grid-edge="left"] { grid-area: left; }
-        [data-grid-edge="right"] { grid-area: right; }
-        [data-grid-edge="bottom"] { grid-area: bottom; }
+        .grid-dialog-edge-controls {
+          display: flex;
+          gap: 6px;
+        }
+
+        .grid-dialog-edge-top { grid-area: top; }
+        .grid-dialog-edge-left { grid-area: left; }
+        .grid-dialog-edge-right { grid-area: right; }
+        .grid-dialog-edge-bottom { grid-area: bottom; }
+
+        .grid-dialog-edge-left, .grid-dialog-edge-right {
+          flex-direction: column;
+        }
 
         #grid-dialog-preview {
           grid-area: preview;

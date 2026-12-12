@@ -8,16 +8,16 @@ test('das Textformat für Kompetenzerwartungen wird wie dokumentiert gelesen', {
     const { parseCompetenceExpectationsTextBlock } = await import('/src/modules/grades/app.js?dom-test');
 
     const sample = [
-      '- Grundlagen',
-      '-- Logische Zeichen für Und, Oder, Implikation und Äquivalenz verwenden',
-      '-- Mengenschreibweise (∈, =, ⊂, ∩, ∪, ∖) verwenden',
-      '-- Zahlen ihren jeweiligen Zahlenmengen zuordnen',
-      '-- Intervallschreibweise verwenden',
+      '- Thema A',
+      '-- Kompetenz A1',
+      '-- Kompetenz A2 (∈, =, ⊂, ∩, ∪, ∖)',
+      '-- Kompetenz A3',
+      '-- Kompetenz A4',
       '',
-      '- Wiederholung',
-      '-- Extremstellen bestimmen',
-      '-- Gleichungen von Tangenten und Normalen bestimmen',
-      '-- Wendestellen bestimmen',
+      '- Thema B',
+      '-- Kompetenz B1',
+      '-- Kompetenz B2',
+      '-- Kompetenz B3',
       '',
     ].join('\n');
 
@@ -73,10 +73,10 @@ test('das Textformat für Kompetenzerwartungen wird wie dokumentiert gelesen', {
 
   assert.equal(result.sample.ok, true);
   assert.equal(result.sample.message, '');
-  assert.deepEqual(result.sample.topics, ['Grundlagen', 'Wiederholung']);
+  assert.deepEqual(result.sample.topics, ['Thema A', 'Thema B']);
   assert.deepEqual(result.sample.competenceCounts, [4, 3]);
-  assert.equal(result.sample.unicodeCompetence, 'Mengenschreibweise (∈, =, ⊂, ∩, ∪, ∖) verwenden');
-  assert.equal(result.sample.firstOfSecondTopic, 'Extremstellen bestimmen');
+  assert.equal(result.sample.unicodeCompetence, 'Kompetenz A2 (∈, =, ⊂, ∩, ∪, ∖)');
+  assert.equal(result.sample.firstOfSecondTopic, 'Kompetenz B1');
   assert.equal(result.sample.uniqueTopicIds, true);
   assert.equal(result.sample.uniqueCompetenceIds, true);
 
@@ -124,74 +124,74 @@ test('ein Ausrufezeichen am Zeilenanfang schließt Themen und Kompetenzen vom Im
 
     return {
       skippedLeadingTopic: describe(parseCompetenceExpectationsTextBlock([
-        '!- Grundlagen',
-        '-- Logische Zeichen für Und, Oder, Implikation und Äquivalenz verwenden',
-        '-- Mengenschreibweise (∈, =, ⊂, ∩, ∪, ∖) verwenden',
+        '!- Thema A',
+        '-- Kompetenz A1',
+        '-- Kompetenz A2 (∈, =, ⊂, ∩, ∪, ∖)',
         '',
-        '- Wiederholung',
-        '-- Extremstellen bestimmen',
+        '- Thema B',
+        '-- Kompetenz B1',
       ].join('\n'))),
       skippedTopicBetween: describe(parseCompetenceExpectationsTextBlock([
-        '- Analysis',
-        '-- Ableitungen bestimmen',
-        '!- Grundlagen',
-        '-- Mengenschreibweise verwenden',
-        '- Stochastik',
-        '-- Erwartungswert berechnen',
+        '- Thema C',
+        '-- Kompetenz C1',
+        '!- Thema A',
+        '-- Kompetenz A2',
+        '- Thema D',
+        '-- Kompetenz D1',
       ].join('\n'))),
       skippedTrailingTopic: describe(parseCompetenceExpectationsTextBlock([
-        '- Analysis',
-        '-- Ableitungen bestimmen',
-        '!- Grundlagen',
-        '-- Mengenschreibweise verwenden',
+        '- Thema C',
+        '-- Kompetenz C1',
+        '!- Thema A',
+        '-- Kompetenz A2',
       ].join('\n'))),
       skippedCompetence: describe(parseCompetenceExpectationsTextBlock([
-        '- Grundlagen',
-        '-- Logische Zeichen verwenden',
-        '!-- Mengenschreibweise verwenden',
-        '-- Intervallschreibweise verwenden',
+        '- Thema A',
+        '-- Kompetenz A1',
+        '!-- Kompetenz A2',
+        '-- Kompetenz A4',
       ].join('\n'))),
       allCompetenciesSkipped: describe(parseCompetenceExpectationsTextBlock([
-        '- Grundlagen',
-        '!-- Logische Zeichen verwenden',
-        '!-- Mengenschreibweise verwenden',
+        '- Thema A',
+        '!-- Kompetenz A1',
+        '!-- Kompetenz A2',
       ].join('\n'))),
       onlySkippedTopics: describe(parseCompetenceExpectationsTextBlock([
-        '!- Grundlagen',
-        '-- Logische Zeichen verwenden',
-        '!- Wiederholung',
-        '-- Extremstellen bestimmen',
+        '!- Thema A',
+        '-- Kompetenz A1',
+        '!- Thema B',
+        '-- Kompetenz B1',
       ].join('\n'))),
       spacedAndIndented: describe(parseCompetenceExpectationsTextBlock([
-        '   ! - Grundlagen',
-        '-- Logische Zeichen verwenden',
-        '- Wiederholung',
-        '   !--   Extremstellen bestimmen',
-        '-- Wendestellen bestimmen',
+        '   ! - Thema A',
+        '-- Kompetenz A1',
+        '- Thema B',
+        '   !--   Kompetenz B1',
+        '-- Kompetenz B3',
       ].join('\n'))),
       strayBangLine: describe(parseCompetenceExpectationsTextBlock([
         '!Hinweis zur Datei',
-        '- Grundlagen',
-        '-- Logische Zeichen verwenden',
+        '- Thema A',
+        '-- Kompetenz A1',
       ].join('\n'))),
     };
   });
 
   assert.equal(result.skippedLeadingTopic.ok, true);
-  assert.deepEqual(result.skippedLeadingTopic.topics, ['Wiederholung']);
-  assert.deepEqual(result.skippedLeadingTopic.competencies, [['Extremstellen bestimmen']]);
+  assert.deepEqual(result.skippedLeadingTopic.topics, ['Thema B']);
+  assert.deepEqual(result.skippedLeadingTopic.competencies, [['Kompetenz B1']]);
 
   assert.equal(result.skippedTopicBetween.ok, true);
-  assert.deepEqual(result.skippedTopicBetween.topics, ['Analysis', 'Stochastik']);
-  assert.deepEqual(result.skippedTopicBetween.competencies, [['Ableitungen bestimmen'], ['Erwartungswert berechnen']]);
+  assert.deepEqual(result.skippedTopicBetween.topics, ['Thema C', 'Thema D']);
+  assert.deepEqual(result.skippedTopicBetween.competencies, [['Kompetenz C1'], ['Kompetenz D1']]);
 
   assert.equal(result.skippedTrailingTopic.ok, true);
-  assert.deepEqual(result.skippedTrailingTopic.topics, ['Analysis']);
-  assert.deepEqual(result.skippedTrailingTopic.competencies, [['Ableitungen bestimmen']]);
+  assert.deepEqual(result.skippedTrailingTopic.topics, ['Thema C']);
+  assert.deepEqual(result.skippedTrailingTopic.competencies, [['Kompetenz C1']]);
 
   assert.equal(result.skippedCompetence.ok, true);
-  assert.deepEqual(result.skippedCompetence.topics, ['Grundlagen']);
-  assert.deepEqual(result.skippedCompetence.competencies, [['Logische Zeichen verwenden', 'Intervallschreibweise verwenden']]);
+  assert.deepEqual(result.skippedCompetence.topics, ['Thema A']);
+  assert.deepEqual(result.skippedCompetence.competencies, [['Kompetenz A1', 'Kompetenz A4']]);
 
   assert.equal(result.allCompetenciesSkipped.ok, false);
   assert.match(result.allCompetenciesSkipped.message, /Thema ohne Kompetenz/);
@@ -200,10 +200,10 @@ test('ein Ausrufezeichen am Zeilenanfang schließt Themen und Kompetenzen vom Im
   assert.match(result.onlySkippedTopics.message, /keine gültigen Kompetenzen/);
 
   assert.equal(result.spacedAndIndented.ok, true);
-  assert.deepEqual(result.spacedAndIndented.topics, ['Wiederholung']);
-  assert.deepEqual(result.spacedAndIndented.competencies, [['Wendestellen bestimmen']]);
+  assert.deepEqual(result.spacedAndIndented.topics, ['Thema B']);
+  assert.deepEqual(result.spacedAndIndented.competencies, [['Kompetenz B3']]);
 
   assert.equal(result.strayBangLine.ok, true);
-  assert.deepEqual(result.strayBangLine.topics, ['Grundlagen']);
-  assert.deepEqual(result.strayBangLine.competencies, [['Logische Zeichen verwenden']]);
+  assert.deepEqual(result.strayBangLine.topics, ['Thema A']);
+  assert.deepEqual(result.strayBangLine.competencies, [['Kompetenz A1']]);
 });
