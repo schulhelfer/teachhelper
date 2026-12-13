@@ -3,12 +3,12 @@ import test from 'node:test';
 import { openDomBrowser } from './helpers/dom-browser.mjs';
 
 const TABLE = [
-  ['Lê', 'Anna', '9a'],
-  ['Müller', 'Tim', '9b'],
-  ['Nguyễn', 'Minh', '9a'],
-  ['Schröder', 'Jörg', '9c'],
-  ['Trần', 'Bảo', '9b'],
-  ['Weiß', 'Léa', '9a'],
+  ['Fê', 'Demoa', '9a'],
+  ['Müster', 'Demob', '9b'],
+  ['Nguyễm', 'Democ', '9a'],
+  ['Pröber', 'Dömtest', '9c'],
+  ['Trầm', 'Bảotest', '9b'],
+  ['Musterweiß', 'Léo', '9a'],
 ];
 
 test('a printed table rendered in a real font keeps classes out of the names, reads German and French names exactly and flags lost Vietnamese accents', { timeout: 120000 }, async (t) => {

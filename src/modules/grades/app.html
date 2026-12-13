@@ -45,23 +45,21 @@
 
       <div class="sidebar-section">
         <ul id="sidebar-course-list" class="sidebar-list"></ul>
-        <div class="sidebar-grade-action-section learner-search-sidebar-action">
-          <div class="sidebar-grade-action-title">Lernendensuche</div>
-          <button id="learner-search-btn" class="sidebar-grade-print-btn learner-search-nav-btn" type="button"
-            aria-label="Lernendensuche" title="Lernendensuche">🧑‍🎓🔍</button>
-        </div>
         <div id="sidebar-grade-privacy-actions" class="sidebar-grade-privacy-actions" hidden>
           <div class="sidebar-grade-privacy-divider" aria-hidden="true"></div>
           <div id="sidebar-grade-privacy-section" class="sidebar-grade-action-section"
             data-tutorial-anchor="grades-privacy">
             <div class="sidebar-grade-action-title">Datenschutzmodus</div>
-            <button id="sidebar-grade-privacy-toggle-btn" class="sidebar-grade-privacy-toggle is-inactive" type="button"
-              data-grade-privacy-toggle="1" aria-label="Datenschutzmodus aktivieren" aria-pressed="false"
-              title="Datenschutzmodus inaktiv" disabled>
-              <span class="sidebar-grade-privacy-switch" aria-hidden="true">
-                <span class="sidebar-grade-privacy-thumb"></span>
-              </span>
-            </button>
+            <div class="sidebar-grade-segment-control" role="radiogroup" aria-label="Datenschutzmodus">
+              <label class="sidebar-grade-segment-option">
+                <input type="radio" name="sidebar-grade-privacy" value="false" checked disabled>
+                <span>Aus</span>
+              </label>
+              <label class="sidebar-grade-segment-option">
+                <input type="radio" name="sidebar-grade-privacy" value="true" disabled>
+                <span>An</span>
+              </label>
+            </div>
           </div>
           <div id="sidebar-grade-sort-section" class="sidebar-grade-action-section" data-tutorial-anchor="grades-sort">
             <div class="sidebar-grade-action-title">Sortierung</div>
@@ -77,25 +75,20 @@
               </label>
             </div>
             <label id="sidebar-grade-class-sort-control" class="sidebar-grade-class-sort-control" hidden>
-              <input id="sidebar-grade-class-sort-toggle" type="checkbox" disabled>
               <span>Nach Klassen</span>
+              <span class="settings-toggle-control">
+                <input id="sidebar-grade-class-sort-toggle" type="checkbox" role="switch" disabled>
+                <span class="settings-toggle-track" aria-hidden="true"></span>
+              </span>
             </label>
           </div>
-          <div id="sidebar-grade-class-flair-section" class="sidebar-grade-action-section">
-            <div class="sidebar-grade-action-title">Klasse einblenden</div>
-            <div class="sidebar-grade-segment-control" role="radiogroup" aria-label="Klasse einblenden">
-              <label class="sidebar-grade-segment-option">
-                <input type="radio" name="sidebar-grade-class-flairs" data-grade-class-flairs="1" value="false" checked
-                  disabled>
-                <span>Aus</span>
-              </label>
-              <label class="sidebar-grade-segment-option">
-                <input type="radio" name="sidebar-grade-class-flairs" data-grade-class-flairs="1" value="true"
-                  disabled>
-                <span>An</span>
-              </label>
-            </div>
-          </div>
+          <label id="sidebar-grade-class-flair-section" class="sidebar-grade-action-section">
+            <span class="sidebar-grade-action-title sidebar-grade-display-title">Klasse einblenden</span>
+            <span class="settings-toggle-control">
+              <input id="sidebar-grade-class-flair-toggle" type="checkbox" role="switch" disabled>
+              <span class="settings-toggle-track" aria-hidden="true"></span>
+            </span>
+          </label>
           <div id="sidebar-grade-display-section" class="sidebar-grade-action-section"
             data-tutorial-anchor="grades-display-system">
             <div class="sidebar-grade-action-title sidebar-grade-display-title">
@@ -144,6 +137,12 @@
               <span class="settings-toggle-track" aria-hidden="true"></span>
             </span>
           </label>
+          <div class="sidebar-grade-action-section" hidden>
+            <div class="sidebar-grade-action-title">BE2 importieren</div>
+            <button id="sidebar-grade-be2-import-btn" class="sidebar-grade-expectation-btn" type="button"
+              aria-label="BE2 importieren" aria-haspopup="dialog" disabled><span class="sidebar-grade-print-icon"
+                aria-hidden="true">📥</span></button>
+          </div>
           <div id="sidebar-grade-competence-expectations-section" data-tutorial-anchor="grades-competence-expectations"
             class="sidebar-grade-action-section sidebar-grade-action-section-competence-expectations">
             <div class="sidebar-grade-action-title">Kompetenzerwartung</div>
@@ -203,6 +202,13 @@
               <span class="sidebar-grade-print-icon" aria-hidden="true">🗄️</span>
             </button>
           </div>
+        </div>
+        <div id="learner-search-section" class="sidebar-grade-action-section learner-search-sidebar-action" hidden>
+          <div class="sidebar-grade-action-title">Lernendensuche</div>
+          <button id="learner-search-btn" class="sidebar-grade-print-btn" type="button"
+            aria-label="Lernendensuche" title="Lernendensuche" aria-haspopup="dialog">
+            <span class="sidebar-grade-print-icon" aria-hidden="true">🔍</span>
+          </button>
         </div>
       </div>
 
@@ -1168,6 +1174,11 @@
         <span>Lösungen aus LaTeX einfügen</span>
         <span class="expectation-horizon-percentile-switch" aria-hidden="true"></span>
       </button>
+      <button id="expectation-horizon-latex-formal-data-toggle" class="expectation-horizon-percentile-toggle"
+        type="button" role="switch" aria-checked="true">
+        <span>Formale Daten aus LaTeX übernehmen</span>
+        <span class="expectation-horizon-percentile-switch" aria-hidden="true"></span>
+      </button>
       <button id="expectation-horizon-percentile-toggle" class="expectation-horizon-percentile-toggle" type="button"
         role="switch" aria-checked="true">
         <span>Prozentrang in der Lerngruppe einfügen</span>
@@ -1255,6 +1266,31 @@
       </div>
       <div id="grade-deficit-followup-summary" class="grade-deficit-followup-summary"></div>
       <div id="grade-deficit-followup-list" class="grade-deficit-followup-list" aria-live="polite"></div>
+    </form>
+  </dialog>
+
+  <dialog id="grade-be2-import-dialog" class="app-dialog" aria-labelledby="grade-be2-import-title">
+    <form id="grade-be2-import-form" class="form-grid" method="dialog">
+      <h3 id="grade-be2-import-title" class="dialog-title">BE2 importieren</h3>
+      <p class="muted">Die Kopfzeile enthält die Aufgabenkennungen aus dem Erwartungshorizont. Die Datenzeilen folgen der angezeigten Reihenfolge der Teilnehmenden. Leere Zellen lassen vorhandene BE2 stehen.</p>
+      <fieldset class="grade-be2-import-attendance">
+        <legend>Teilgenommen</legend>
+        <div class="button-row grade-be2-import-selection-actions">
+          <button id="grade-be2-import-select-all" class="ghost" type="button" disabled>Alle auswählen</button>
+          <button id="grade-be2-import-deselect-all" class="ghost" type="button" disabled>Alle abwählen</button>
+        </div>
+        <div id="grade-be2-import-participants" class="grade-be2-import-participants"></div>
+      </fieldset>
+      <div id="grade-be2-import-row-count" class="muted" role="status"></div>
+      <label>
+        CSV-Datei
+        <input id="grade-be2-import-file" type="file" accept=".csv,text/csv" required>
+      </label>
+      <div id="grade-be2-import-status" class="expectation-horizon-status" role="status"></div>
+      <div class="button-row dialog-actions">
+        <button id="grade-be2-import-cancel" class="ghost" type="button">Abbrechen</button>
+        <button id="grade-be2-import-submit" type="submit" disabled>In Entwurf übernehmen</button>
+      </div>
     </form>
   </dialog>
 

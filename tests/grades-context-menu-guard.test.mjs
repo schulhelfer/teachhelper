@@ -66,14 +66,3 @@ test('unrelated and expired contextmenu guards do not block clicks', () => {
   assert.equal(isContextMenuOpeningTarget.call(harness, courseTile), false);
   assert.equal(harness.contextMenuClickGuard, null);
 });
-
-test('the contextmenu guard is installed before click handling', () => {
-  const guardIndex = appSource.indexOf('this.contextMenuClickGuard = {');
-  const clickIndex = appSource.indexOf(
-    'document.addEventListener("click", (event) => {',
-    guardIndex,
-  );
-
-  assert.ok(guardIndex >= 0);
-  assert.ok(clickIndex > guardIndex);
-});

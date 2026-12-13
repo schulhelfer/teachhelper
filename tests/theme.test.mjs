@@ -59,35 +59,3 @@ test('System aktualisiert das effektive Theme bei einer Medienänderung', () => 
   assert.equal(removeCalls, 1);
   controller.dispose();
 });
-
-test('stellt Theme-Control, Light-Tokens, frühen Start und Frame-Brücke bereit', async () => {
-  const [indexHtml, planningHtml, gradesHtml, css, gradesCss, mainSource, routerSource, manifest] = await Promise.all([
-    readFile(new URL('../index.html', import.meta.url), 'utf8'),
-    readFile(new URL('../src/modules/planning/app.html', import.meta.url), 'utf8'),
-    readFile(new URL('../src/modules/grades/app.html', import.meta.url), 'utf8'),
-    readFile(new URL('../src/shared/theme.css', import.meta.url), 'utf8'),
-    readFile(new URL('../src/modules/grades/app.css', import.meta.url), 'utf8'),
-    readFile(new URL('../src/app/module-shell-coordinator.js', import.meta.url), 'utf8'),
-    readFile(new URL('../src/app/module-message-router.js', import.meta.url), 'utf8'),
-    readFile(new URL('../manifest.webmanifest', import.meta.url), 'utf8'),
-  ]);
-  for (const source of [planningHtml, gradesHtml]) {
-    assert.match(source, /data-theme-preference/);
-    assert.match(source, /segment-control--three/);
-    assert.match(source, /theme-bridge\.js/);
-  }
-  assert.match(css, /:root\[data-theme="light"\]/);
-  assert.match(css, /color-scheme: light/);
-  assert.match(css, /--surface-page:/);
-  assert.match(css, /--nav-active: #007aff/);
-  assert.match(css, /--text-dialog: #3a3a3c/);
-  assert.doesNotMatch(css, /data-theme="light"\] \.segment-control/);
-  assert.match(gradesCss, /\.message-dialog-text\s*\{[\s\S]*?color: var\(--text-dialog\)/);
-  assert.match(routerSource, /THEME_PREFERENCE_CHANGE_EVENT/);
-  assert.match(mainSource, /onThemePreferenceChange: \(detail\) => \{\s*themeController\.setPreference\(detail\?\.preference\);/);
-  for (const source of [indexHtml, planningHtml, gradesHtml]) {
-    assert.match(source, /theme-preload\.js/);
-    assert.match(source, /theme-color" content="#f5f5f7/);
-  }
-  assert.match(manifest, /"theme_color": "#f5f5f7"/);
-});

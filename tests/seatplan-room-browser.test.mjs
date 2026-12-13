@@ -25,11 +25,13 @@ test('Raumzuordnungen am Sitzplan gelten für den jeweiligen Block in der Notene
 
     await operations.setGradeVaultEncryptionEnabledFromSettings(false);
     const [standard, alternate] = await operations.runGradeCourseMutation(courseId, () => {
-      const [learner] = data.replaceGradeStudentsForCourse(courseId, [{ firstName: 'Testplatz' }]);
+      const [first, second] = data.replaceGradeStudentsForCourse(courseId, [
+        { firstName: 'Lernperson A' }, { firstName: 'Lernperson B' },
+      ]);
       return ['1-1', '1-3'].map(teacherSeat => data.createGradeSeatPlan(courseId, {
         grid: { rows: 4, cols: 4 },
-        activeSeats: ['2-2', teacherSeat],
-        seats: { '2-2': String(learner.id), [teacherSeat]: 'TEACHER' },
+        activeSeats: ['2-2', '2-3', teacherSeat],
+        seats: { '2-2': String(first.id), '2-3': String(second.id), [teacherSeat]: 'TEACHER' },
       }));
     });
 
@@ -109,12 +111,38 @@ test('Raumzuordnungen am Sitzplan gelten für den jeweiligen Block in der Notene
       !roomBadge.hidden && roomBadge.textContent === 'Raum B07' && teacherSeat() === '1-3');
 
     await expectLesson(evenWeekLesson, 'A12', '1-1');
+    const gradeInputs = seatplan.querySelectorAll('input[data-course-grade-input]');
+    const modeDialog = seatplan.querySelector('#course-grade-entry-mode-dialog');
+    const modeButton = seatplan.querySelector('#course-grade-entry-mode-button');
+    gradeInputs[0].value = '12';
+    gradeInputs[0].dispatchEvent(new seatplan.defaultView.Event('input', { bubbles: true }));
+    modeButton.click();
+    const modeSwitchRequiresDecision = modeDialog.open
+      && !seatplan.querySelector('#course-grade-entry-mode-unsaved').hidden
+      && seatplan.querySelector('#course-grade-entry-mode-apply').hidden;
+    seatplan.querySelector('#course-grade-entry-mode-cancel').click();
+    const gradeAfterCancel = seatplan.querySelector('input[data-course-grade-input]').value;
+
+    modeButton.click();
+    modeDialog.querySelector('input[value^="occurrence:"]').click();
+    seatplan.querySelector('#course-grade-entry-mode-discard').click();
+    const occurrenceToggle = () => seatplan.querySelector('button[data-course-grade-occurrence-toggle]');
+    await waitFor('Vorkommnisse konnten nicht geöffnet werden', occurrenceToggle);
+    occurrenceToggle().click();
+    const occurrenceChecked = occurrenceToggle().getAttribute('aria-pressed');
+
     bridge.dispose();
-    return { morning, later, morningLabel, evenWeekLabel, roomMaxLength, previousAssignment, persisted };
+    return {
+      morning, later, morningLabel, evenWeekLabel, roomMaxLength, previousAssignment, persisted,
+      modeSwitchRequiresDecision, gradeAfterCancel, occurrenceChecked,
+    };
   });
   assert.match(result.morningLabel, /Mo\. 1\.–2\. Stunde · ungerade Wochen/);
   assert.match(result.evenWeekLabel, /Mo\. 1\. Stunde · gerade Wochen/);
   assert.match(result.previousAssignment, /Bisher Raum A12/);
   assert.equal(result.roomMaxLength, 24);
   assert.deepEqual(result.persisted, [['A12', [result.morning]], ['B07', [result.later]]]);
+  assert.equal(result.modeSwitchRequiresDecision, true);
+  assert.equal(result.gradeAfterCancel, '12');
+  assert.equal(result.occurrenceChecked, 'true');
 });

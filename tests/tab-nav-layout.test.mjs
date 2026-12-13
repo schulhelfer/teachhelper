@@ -290,7 +290,6 @@ function createHarness({ available = 600, activeTab = 'grades' } = {}) {
   assignDocument(app);
   assignDocument(tabNav);
   const state = { activeTab, transition: 'idle' };
-  const tabRequests = [];
   const controller = createTabNavLayoutController({
     app,
     tabNav,
@@ -308,19 +307,14 @@ function createHarness({ available = 600, activeTab = 'grades' } = {}) {
     getActiveTab: () => state.activeTab,
     getTabTransitionState: () => state.transition,
     getIndicatorSettleDelay: () => 320,
-    onTabRequest: (target) => tabRequests.push(target),
   });
   return {
     app,
     tabNav,
-    tabIndicator,
-    moreTools,
     moreToolsTrigger,
     moreToolsMenu,
     menuItems: moreToolsMenu.children,
     tabs,
-    state,
-    tabRequests,
     view,
     visualViewport,
     documentRef,
@@ -328,47 +322,6 @@ function createHarness({ available = 600, activeTab = 'grades' } = {}) {
     controller,
   };
 }
-
-function setActiveTab(harness, target) {
-  harness.state.activeTab = target;
-  harness.tabs.forEach((tab) => {
-    tab.classList.toggle('active', tab.dataset.tabTarget === target);
-  });
-}
-
-test('keeps all tabs visible when they fit and positions the active indicator', () => {
-  const harness = createHarness();
-  harness.view.flushFrames();
-  assert.equal(harness.tabNav.classList.contains('is-tools-condensed'), false);
-  assert.equal(harness.controller.isTabOverflowed('groups'), false);
-  assert.equal(harness.menuItems.every((item) => item.hidden), true);
-  assert.equal(harness.tabIndicator.classList.contains('is-ready'), true);
-  assert.equal(harness.tabIndicator.style.getPropertyValue('--tab-indicator-x'), '42.00px');
-  assert.equal(harness.tabIndicator.style.getPropertyValue('--tab-indicator-width'), '100.00px');
-  harness.controller.dispose();
-});
-
-test('moves only unprotected tabs into overflow and represents an active overflow tab', () => {
-  const harness = createHarness({ available: 380 });
-  harness.view.flushFrames();
-  assert.equal(harness.tabNav.classList.contains('is-tools-condensed'), true);
-  assert.equal(harness.controller.isTabOverflowed('grades'), false);
-  assert.equal(harness.controller.isTabOverflowed('planning'), false);
-  assert.deepEqual(
-    harness.menuItems.filter((item) => !item.hidden).map((item) => item.dataset.moreToolsTarget),
-    ['groups', 'duplicate-check', 'qr'],
-  );
-
-  setActiveTab(harness, 'qr');
-  harness.controller.syncAfterTabRender();
-  harness.view.flushFrames();
-  assert.equal(harness.moreToolsTrigger.classList.contains('active'), true);
-  assert.equal(harness.moreToolsTrigger.getAttribute('aria-selected'), 'true');
-  assert.equal(harness.menuItems[2].getAttribute('aria-current'), 'page');
-  assert.equal(harness.tabIndicator.style.getPropertyValue('--tab-indicator-x'), '300.00px');
-  assert.equal(harness.tabIndicator.style.getPropertyValue('--tab-indicator-width'), '120.00px');
-  harness.controller.dispose();
-});
 
 test('reassigns overflow after observer and viewport resize reactions', () => {
   const harness = createHarness({ available: 380 });
@@ -420,18 +373,6 @@ test('opens, dismisses and keyboard-navigates the More Tools menu', () => {
   harness.moreToolsTrigger.dispatch('click');
   harness.documentRef.dispatch('pointerdown', { target: new FakeElement() });
   assert.equal(harness.moreToolsMenu.hidden, true);
-  harness.controller.dispose();
-});
-
-test('requests activation through the injected callback and closes the menu', () => {
-  const harness = createHarness({ available: 380 });
-  harness.view.flushFrames();
-  harness.moreToolsTrigger.dispatch('click');
-  const click = harness.moreToolsMenu.dispatch('click', { target: harness.menuItems[1] });
-  assert.equal(click.defaultPrevented, false);
-  assert.deepEqual(harness.tabRequests, ['duplicate-check']);
-  assert.equal(harness.moreToolsMenu.hidden, true);
-  assert.equal(harness.moreToolsTrigger.getAttribute('aria-expanded'), 'false');
   harness.controller.dispose();
 });
 

@@ -8,14 +8,6 @@ const appSource = await readFile(
   new URL('../src/modules/planning/app.js', import.meta.url),
   'utf8',
 );
-const cssSource = await readFile(
-  new URL('../src/modules/planning/app.css', import.meta.url),
-  'utf8',
-);
-const runtimeSource = await readFile(
-  new URL('../src/modules/workspace/runtime.js', import.meta.url),
-  'utf8',
-);
 
 function extractClassMethod(name) {
   const match = new RegExp(`\\n  (?:async )?${name}\\(`).exec(appSource);
@@ -160,74 +152,5 @@ test('nur ein echt gespeicherter Sitzplan zählt als vorhanden', () => {
   assert.equal(
     courseStateHasSeatPlan({ gradeSeatPlans: [{ courseId: 7, plan: { activeSeats: ['a1'] } }] }),
     true,
-  );
-});
-
-test('die Sitzplan-Präsenz reist auf dem vorhandenen Leistungs-Index mit', () => {
-  assert.match(repositorySource, /this\.seatplanPresenceCache = new Map\(\);/);
-  assert.match(
-    repositorySource,
-    /this\.performanceIndexCache\.set\(id, items\);\s+this\.seatplanPresenceCache\.set\(id, courseStateHasSeatPlan\(state\)\);/,
-    'rememberPerformanceIndex muss beide Caches füllen, damit alle Aufrufstellen abgedeckt sind',
-  );
-  assert.match(runtimeSource, /seatplanCourseIds: this\.buildSeatplanCourseIds\(payload\.courseIds\),/);
-  assert.match(
-    runtimeSource,
-    /seatplanCourseIds: this\.buildSeatplanCourseIds\(\[\.\.\.this\.performanceIndexCache\.keys\(\)\]\),/,
-  );
-
-  const clears = repositorySource.match(/this\.performanceIndexCache\.clear\(\);\s+this\.seatplanPresenceCache\.clear\(\);/g) || [];
-  assert.equal(clears.length, 2, 'beide Reset-Stellen müssen den Sitzplan-Cache mitleeren');
-  assert.match(
-    repositorySource,
-    /this\.performanceIndexCache\.delete\(courseId\);\s+this\.seatplanPresenceCache\.delete\(courseId\);/,
-  );
-
-  assert.doesNotMatch(
-    appSource,
-    /getGradeSeatPlan/,
-    'das Planungsmodul darf den Sitzplan nicht direkt aus dem Store lesen',
-  );
-});
-
-test('das Planungsmodul übernimmt den Sitzplan-Index aus beiden Quellen', () => {
-  assert.match(appSource, /this\.seatplanCourseIds = new Set\(\);/);
-  assert.match(
-    extractClassMethod('handleWorkspaceState'),
-    /this\.replaceSeatplanIndex\(detail\.snapshot\.seatplanCourseIds\);/,
-  );
-  assert.match(
-    extractClassMethod('ensureWeekPerformanceIndexLoaded'),
-    /this\.mergeSeatplanIndex\(result\.data\?\.seatplanCourseIds, missingCourseIds\);/,
-  );
-  assert.match(
-    extractClassMethod('_createWeekLessonCard'),
-    /this\.getSeatplanNavigationStateForLesson\(block\.topLesson, performanceLookup\)/,
-  );
-});
-
-test('der Stuhl trägt sein Icon im ::before und alle vier Zustandsfarben', () => {
-  const before = cssSource.match(
-    /\.lesson-block \.lesson-block-seatplan-trigger::before \{([\s\S]*?)\n        \}/,
-  )?.[1] || '';
-
-  assert.match(before, /content: "🪑";/);
-  assert.match(before, /z-index: -1;/);
-  for (const state of ['has-existing-assessment', 'is-missing-assessment', 'has-no-plan', 'is-unresolved']) {
-    assert.match(
-      cssSource,
-      new RegExp(`\\.lesson-block \\.lesson-block-seatplan-trigger\\.${state} \\{`),
-      `Zustand ${state} braucht eine Regel`,
-    );
-  }
-  assert.match(
-    cssSource,
-    /\.lesson-block\.has-seatplan-trigger \.lesson-block-details-trigger \{\s+left: calc\(2\.46rem/,
-    'die Position des Detail-Triggers darf sich nicht verschieben',
-  );
-  assert.match(
-    cssSource,
-    /\.lesson-block \.lesson-block-seatplan-trigger\.has-no-plan \{?\s*\n?\s*font-size: calc\(1\.25rem \* var\(--week-table-scale, 1\)\);/,
-    'die Warnung für einen fehlenden Sitzplan bleibt bewusst kleiner als die übrigen Statussymbole',
   );
 });

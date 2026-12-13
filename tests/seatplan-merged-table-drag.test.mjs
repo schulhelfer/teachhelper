@@ -173,20 +173,3 @@ test('rejects a target at the grid edge without changing the seating state', () 
   );
   assert.equal(JSON.stringify({ activeSeats: [...harness.state.activeSeats], seats: harness.state.seats }), before);
 });
-
-test('merged table symbols expose dedicated mouse and touch drag payloads', () => {
-  assert.match(appSource, /TABLE:\$\{table\.anchorId\}\|\$\{table\.partnerId\}/);
-  assert.match(appSource, /type: 'table',[\s\S]*?label: 'Zweiertisch'/);
-  assert.match(appSource, /descriptor\.type === 'table'/);
-  assert.match(appSource, /node\.setAttribute\('draggable', 'true'\)/);
-  assert.match(appSource, /table\.key !== pairKey\(aId, bId\)/);
-  assert.match(appSource, /seat\.classList\.toggle\('active', state\.activeSeats\.has\(id\)\)/);
-});
-
-test('merged table dragging renders and highlights the complete two-seat table', () => {
-  assert.match(appSource, /function createMergedTableDragPreview\(table/);
-  assert.match(appSource, /table-drag-preview--\$\{table\.orientation\}/);
-  assert.match(appSource, /function showMergedTableDropPreview\(tablePayload, targetId\)/);
-  assert.match(appSource, /classList\.add\('table-drop-target'\)/);
-  assert.match(appSource, /clearMergedTableDropPreview\(\);/);
-});

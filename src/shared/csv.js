@@ -16,9 +16,12 @@ export function detectDelimiter(value, rowLimit = 8) {
   return candidates.reduce((best, delimiter) => scores.get(delimiter) > scores.get(best) ? delimiter : best);
 }
 
-export function parseCSV(text, { delimiter = detectDelimiter(text), strictQuotes = false } = {}) {
-  const maxRows = FILE_LIMITS.CSV_MAX_ROWS;
-  const maxColumns = FILE_LIMITS.CSV_MAX_COLUMNS;
+export function parseCSV(text, {
+  delimiter = detectDelimiter(text),
+  strictQuotes = false,
+  maxRows = FILE_LIMITS.CSV_MAX_ROWS,
+  maxColumns = FILE_LIMITS.CSV_MAX_COLUMNS,
+} = {}) {
   const maxCellChars = FILE_LIMITS.CSV_MAX_CELL_CHARS;
   const rows = [];
   let i = 0, cur = '', inQ = false; const out = [];
@@ -55,7 +58,7 @@ export function parseCSV(text, { delimiter = detectDelimiter(text), strictQuotes
     }
   }
   if (strictQuotes && inQ) throw invalidQuote();
-  if (cur.length > 0 || out.length > 0) { push(); flush(); }
+  if (cur.length > 0 || out.length > 0 || (strictQuotes && quoteClosed)) { push(); flush(); }
   return { rows, delimiter };
 }
 

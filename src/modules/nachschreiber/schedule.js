@@ -2,6 +2,7 @@ import { detectDelimiter, normalizeCsvCell, parseCSV } from '../../shared/csv.js
 
 const MILLISECONDS_PER_WEEK = 7 * 24 * 60 * 60 * 1000;
 const SECONDS_PER_EXAM_LESSON = 45 * 60;
+export const WEEKLY_EXAM_WARNING_THRESHOLD = 3;
 
 export function parseExamDate(value) {
   const parts = /^(\d{2})\.(\d{2})\.(\d{4})$/.exec(value);
@@ -230,7 +231,7 @@ export function rankExamSuggestions(exams, {
     }
     if (ownDays.has(exam.date)) continue;
     const ownExamCount = maxOwnExamsByWeek.get(exam.weekKey) ?? 0;
-    if (ownExamCount >= 3 || !exam.startTime || !exam.endTime) continue;
+    if (!exam.startTime || !exam.endTime) continue;
     const startSeconds = timeInSeconds(exam.startTime);
     const examEndSeconds = timeInSeconds(exam.endTime);
     const makeupEndSeconds = startSeconds + requiredSeconds;
@@ -245,7 +246,8 @@ export function rankExamSuggestions(exams, {
   }
 
   return suggestions.sort((left, right) => (
-    Number(left.ownExamCount === 2) - Number(right.ownExamCount === 2)
+    Number(left.ownExamCount >= WEEKLY_EXAM_WARNING_THRESHOLD) - Number(right.ownExamCount >= WEEKLY_EXAM_WARNING_THRESHOLD)
+    || Number(left.ownExamCount === 2) - Number(right.ownExamCount === 2)
     || Number(right.freePeriodLessons.length > 0) - Number(left.freePeriodLessons.length > 0)
     || left.date.localeCompare(right.date)
     || left.startTime.localeCompare(right.startTime)

@@ -179,6 +179,34 @@ export function stripExpectationHorizonLatexComments(text) {
   return String(text || "").replace(/\\[^\n]|%[^\n]*/g, (token) => token.startsWith("%") ? "" : token);
 }
 
+export function extractExpectationHorizonLatexFormalData(text) {
+  const source = stripExpectationHorizonLatexComments(String(text || "").replace(/\r\n?/g, "\n"));
+  const argumentStart = /\s*\{/y;
+  for (const match of source.matchAll(/\\Klausurkopf(?![a-zA-Z])/g)) {
+    if (isExpectationHorizonLatexEscapedAt(source, match.index)) continue;
+    const args = [];
+    argumentStart.lastIndex = match.index + match[0].length;
+    while (args.length < 5 && argumentStart.test(source)) {
+      const start = argumentStart.lastIndex;
+      const end = findExpectationHorizonLatexMatchingBrace(source, start - 1);
+      if (end < 0) break;
+      args.push(source.slice(start, end).trim());
+      argumentStart.lastIndex = end + 1;
+    }
+    if (args.length !== 5) continue;
+    const makeupMarker = /\(\s*NT\s*\)/;
+    const number = args[0].replace(makeupMarker, "").trim().match(/^(?:\d{1,2}\s*-\s*)*(\d{1,2})$/)?.[1];
+    const assessmentNumber = number === undefined ? null : Number(number);
+    const topic = cleanExpectationHorizonLatexSegment(args[2].replace(/\s+/g, " "));
+    const examDurationMinutes = /^\d{1,3}$/.test(args[4]) && Number(args[4]) > 0 ? Number(args[4]) : null;
+    const isMakeupAssessment = makeupMarker.test(args[0]);
+    return assessmentNumber !== null || topic || examDurationMinutes !== null || isMakeupAssessment
+      ? { assessmentNumber, topic, examDurationMinutes, isMakeupAssessment }
+      : null;
+  }
+  return null;
+}
+
 function scanExpectationHorizonLatexTaskLists(source, options) {
   const tokens = /\\(?:(begin|end)\s*\{([^{}\s]+)\}|([a-zA-Z]+)\*?|[^\n])|\$\$?|[{}]/g;
   const parts = [[]];

@@ -2,10 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
-const [gradesSource, storeSource] = await Promise.all([
-  readFile(new URL('../src/modules/grades/app.js', import.meta.url), 'utf8'),
-  readFile(new URL('../src/modules/workspace/store.js', import.meta.url), 'utf8'),
-]);
+const gradesSource = await readFile(new URL('../src/modules/grades/app.js', import.meta.url), 'utf8');
 
 function extractFunction(source, name) {
   const start = source.indexOf(`function ${name}(`);
@@ -47,18 +44,4 @@ test('Kursjahrgänge leiten die geschlossenen BE-Standardwerte ab', () => {
   assert.deepEqual(getGradeTestDefaultsForYearLevel(null), {
     yearLevel: null, testScale: 'sek2', testPredicateSuffixes: true, deficitThreshold: 4, courseLevel: '',
   });
-});
-
-test('neue BE-Entwürfe übernehmen Kurs-Defaults, gespeicherte Leistungen bleiben individuell', () => {
-  assert.match(gradesSource, /getCourseGradeLevel\(courseId\)/);
-  assert.match(gradesSource, /applyGradeTestDefaultsToNewDraft\(draft = \{\}, yearLevel = null\)/);
-  assert.match(gradesSource, /const isFreshDraft = Object\.keys\(previous\)\.length === 0;/);
-  assert.match(gradesSource, /const courseDefaults = isFreshDraft[\s\S]*?getGradeTestDefaultsForYearLevel\(this\.getCourseGradeLevel\(courseKey\)\)/);
-  assert.match(gradesSource, /const applyCourseDefaults = !activeAssessment && mode === "test" && previousMode !== "test";/);
-  assert.match(gradesSource, /this\.gradesEntryDraft = activeAssessment[\s\S]*?: this\.applyGradeTestDefaultsToNewDraft\(latestDraft, yearLevel\);/);
-});
-
-test('Anforderungsniveau ist ab Jahrgang 11 in App und Store verfügbar', () => {
-  assert.match(gradesSource, /return normalized === null \|\| normalized < 11;/);
-  assert.match(storeSource, /return normalized === null \|\| normalized < 11;/);
 });

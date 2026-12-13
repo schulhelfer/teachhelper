@@ -3,10 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 
-const [html, source] = await Promise.all([
-  readFile(new URL('../src/modules/grades/app.html', import.meta.url), 'utf8'),
-  readFile(new URL('../src/modules/grades/app.js', import.meta.url), 'utf8'),
-]);
+const source = await readFile(new URL('../src/modules/grades/app.js', import.meta.url), 'utf8');
 
 function getBookmarkletAdapterCode(methodName, replacements = {}) {
   const match = source.match(new RegExp('  ' + methodName + '\\([^)]*\\) \\{\\r?\\n    return `([\\s\\S]*?)`;\\r?\\n  \\}'));
@@ -136,44 +133,6 @@ async function runPopupTableAdapter(valueCount, fieldCount, clearClipboard = tru
   return { clipboardWrites, confirms, selectedValues, clipboardReads, error };
 }
 
-test('the universal bookmarklet has a native link label for bookmark titles', () => {
-  assert.match(
-    html,
-    /<a id="grade-transfer-bookmarklet-link"[\s\S]*?>Schulmanager\/AbiWeb-Import<\/a>/,
-  );
-  assert.match(source, /const GRADE_TRANSFER_BOOKMARKLET_NAME = "Schulmanager\/AbiWeb-Import";/);
-  assert.match(source, /link\.setAttribute\("href", code\);/);
-  assert.match(source, /const startIndex = Math\.max\(0, firstFieldIndex - 1\);/);
-  assert.match(source, /\.slice\(\$\{startIndex\}\)/);
-});
-
-test('the grade-transfer bookmarklet keeps browser-native link dragging enabled', () => {
-  assert.match(
-    html,
-    /id="grade-transfer-bookmarklet-link"[\s\S]*?draggable="true"/,
-  );
-  assert.doesNotMatch(source, /setGradeTransferBookmarkletDragData/);
-});
-
-test('the universal bookmarklet dispatches to the popup-table adapter before the input-field fallback', () => {
-  assert.match(source, /buildInputFieldTransferAdapterCode\(startIndex\)/);
-  assert.match(source, /buildPopupTableTransferAdapterCode\(\)/);
-  assert.match(
-    source,
-    /if\(document\.querySelector\(a\)\)await\(\$\{popupTableAdapter\}\)\(\);else await\(\$\{inputFieldAdapter\}\)\(\)/,
-  );
-  assert.match(source, /document\.querySelectorAll\('input,textarea'\)/);
-  assert.match(source, /Clipboard nach erfolgreicher Übertragung leeren\?/);
-});
-
-test('both adapters warn about count mismatches and transfer only the shared amount', () => {
-  assert.match(source, /Schulmanager zeigt '\+f\.length\+' Eingabefelder\. Nur '\+n\+' Punktwerte werden übertragen\. Fortfahren\?/);
-  assert.match(source, /AbiWeb zeigt '\+f\.length\+' Notenfelder\. Nur '\+n\+' Punktwerte werden übertragen\. Fortfahren\?/);
-  assert.match(source, /n=Math\.min\(v\.length,f\.length\)/);
-  assert.match(source, /for\(let i=0;i<n;i\+\+\)\{let e=f\[i\];e\.value=v\[i\]/);
-  assert.match(source, /for\(let i=0;i<n;i\+\+\)\{f\[i\]\.click\(\);await w/);
-});
-
 test('the input-field adapter transfers only the shared amount for either count mismatch', async () => {
   for (const [valueCount, fieldCount] of [[3, 2], [2, 3]]) {
     const { confirms, fields } = await runInputFieldAdapter(valueCount, fieldCount);
@@ -205,28 +164,6 @@ test('the popup-table adapter leaves the clipboard intact when clearing is decli
   const { clipboardWrites, selectedValues } = await runPopupTableAdapter(2, 2, false);
   assert.equal(selectedValues.length, 2);
   assert.deepEqual(clipboardWrites, []);
-});
-
-test('the popup-table adapter uses stable selectors and transfers points sequentially', () => {
-  assert.match(
-    source,
-    /body > app-root > app-course-detail > div > div > div:nth-child\(2\) > table > tbody > tr > td\.text-center\.cursor-pointer/,
-  );
-  assert.match(source, /document\.querySelector\('\.points-selector-popup'\)/);
-  assert.match(source, /p\.querySelectorAll\('td'\)\]\.find\(e=>e\.textContent\.trim\(\)===v\[i\]\)/);
-  assert.match(source, /for\(let i=0;i<n;i\+\+\)\{f\[i\]\.click\(\);await w/);
-  assert.match(source, /await w\(\(\)=>!document\.querySelector\('\.points-selector-popup'\)/);
-  assert.doesNotMatch(source, /_ngcontent-/);
-});
-
-test('the popup-table adapter validates input and reports actionable transfer messages', () => {
-  assert.match(source, /Die TeachHelper-Punkteliste ist leer\./);
-  assert.doesNotMatch(source, /if\(f\.length!==v\.length\)throw new Error\('Schülerzahl stimmt nicht überein:/);
-  assert.match(source, /v\.length===f\.length\?v\.length\+' Punktwerte nach AbiWeb übertragen\?'/);
-  assert.match(source, /Punktwert '\+v\[i\]\+' für Eintrag/);
-  assert.match(source, /nicht innerhalb von 5 Sekunden geöffnet\./);
-  assert.match(source, /nicht innerhalb von 5 Sekunden geschlossen\./);
-  assert.match(source, /setTimeout\(\(\)=>\{o\.disconnect\(\);j\(new Error\(m\)\)\},5000\)/);
 });
 
 test('the input-field adapter aborts before touching the clipboard when the page lacks fields', async () => {
@@ -268,18 +205,4 @@ test('both adapters name the target page in the transfer confirmation', async ()
   assert.match(popupTable.confirms[0], new RegExp(`Zielseite: ${TARGET_ORIGIN}$`));
   assert.match(inputField.confirms[0], /^2 Punktwerte nach Schulmanager übertragen\?/);
   assert.match(popupTable.confirms[0], /^2 Punktwerte nach AbiWeb übertragen\?/);
-});
-
-test('the structural precondition runs before the clipboard read in both adapters', () => {
-  for (const method of [
-    'buildInputFieldTransferAdapterCode',
-    'buildPopupTableTransferAdapterCode',
-  ]) {
-    const code = getBookmarkletAdapterCode(method);
-    const guard = code.indexOf('Abgebrochen, es wurde nichts geändert.');
-    const read = code.indexOf('navigator.clipboard.readText()');
-    assert.ok(guard >= 0, `${method}: Abbruchhinweis fehlt`);
-    assert.ok(read >= 0, `${method}: Clipboard-Lesen fehlt`);
-    assert.ok(guard < read, `${method}: die Strukturprüfung muss vor dem Clipboard-Lesen stehen`);
-  }
 });

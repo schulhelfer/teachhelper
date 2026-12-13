@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import {
   cleanExpectationHorizonLatexTask,
+  extractExpectationHorizonLatexFormalData,
   findExpectationHorizonLatexItemLists,
   splitExpectationHorizonLatexSubTasks,
   stripExpectationHorizonLatexComments,
@@ -15,6 +15,34 @@ function plainText(result) {
 function runsContaining(result, pattern) {
   return result.runs.filter((run) => pattern.test(run.text));
 }
+
+test('LaTeX-Klausurkopf liefert Nummer, Thema, Prüfungszeit und Nachschreiber', () => {
+  const source = String.raw`% \Klausurkopf{9-4}{Fach}{Ignoriert}{}{90}
+\\Klausurkopf{9-5}{Fach}{Ignoriert}{}{90}
+\KlausurkopfExtra{9-6}{Fach}{Ignoriert}{}{90}
+\Klausurkopf{9-1 (NT)}{Beispielfach}
+  {Ein \textbf{allgemeines Thema}} % Kommentar
+  {}{45}`;
+  assert.deepEqual(extractExpectationHorizonLatexFormalData(source), {
+    assessmentNumber: 1,
+    topic: 'Ein allgemeines Thema',
+    examDurationMinutes: 45,
+    isMakeupAssessment: true,
+  });
+  assert.deepEqual(extractExpectationHorizonLatexFormalData(String.raw`\Klausurkopf{11-2-03}{Fach}{}{}{0}`), {
+    assessmentNumber: 3,
+    topic: '',
+    examDurationMinutes: null,
+    isMakeupAssessment: false,
+  });
+  assert.deepEqual(extractExpectationHorizonLatexFormalData(String.raw`\Klausurkopf{Text}{Fach}{Thema}{}{60 min}`), {
+    assessmentNumber: null,
+    topic: 'Thema',
+    examDurationMinutes: null,
+    isMakeupAssessment: false,
+  });
+  assert.equal(extractExpectationHorizonLatexFormalData(String.raw`\Klausurkopf{9-1}{Fach}{Unvollständig}`), null);
+});
 
 test('only task-level commands split LaTeX into scoring subtasks', () => {
   const source = stripExpectationHorizonLatexComments([
@@ -196,15 +224,6 @@ test('similarly named commands and marker characters are not treated as solution
   );
   assert.ok(result.runs.every((run) => run.italic === true && run.paragraphBreak === false));
   assert.equal(plainText(result), 'Text weiter Kein Marker.');
-});
-
-test('the dialog offers a default-on solutions toggle that reaches the LaTeX parser', async () => {
-  const html = await readFile(new URL('../src/modules/grades/app.html', import.meta.url), 'utf8');
-  assert.match(html, /id="expectation-horizon-latex-solutions-toggle"[^>]*\s+type="button" role="switch" aria-checked="true"/);
-  const source = await readFile(new URL('../src/modules/grades/app.js', import.meta.url), 'utf8');
-  assert.match(source, /extractExpectationHorizonLatexTaskEntries\(latexText, \{ includeSolutions \}\)/);
-  assert.match(source, /cleanExpectationHorizonLatexTask\(part, \{ includeSolutions \}\)/);
-  assert.match(source, /openExpectationHorizonDialog\(\) \{[\s\S]*?this\.expectationHorizonIncludeLatexSolutions = true;/);
 });
 
 function paragraphTexts(result) {

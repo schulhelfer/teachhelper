@@ -80,10 +80,11 @@ test('DOM renderers preserve text, attributes, form state and rich-text boundari
       let root = mount(grades.createGradeAssessmentDisplayTitle(payload));
       safe(root);
       check(root.textContent === payload, 'Assessment title stays literal without double escaping');
-      root = mount(grades.createGradeStudentNameElement(student, payload));
+      root = mount(grades.createGradeStudentNameElement({ ...student, classFlair: payload }, payload));
       safe(root);
       check(root.textContent === payload, 'Student name stays literal');
       check(root.querySelector('[data-student-label]').dataset.studentLabel === payload, 'Student label metadata preserved');
+      check(!root.querySelector('.grades-student-class-flair'), 'Invalid class flair is ignored');
 
       for (const mode of ['grade', 'homework', 'test']) {
         for (const active of [false, true]) {

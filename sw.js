@@ -1,4 +1,4 @@
-const TEACHHELPER_APP_VERSION_STAMP = '170';
+const TEACHHELPER_APP_VERSION_STAMP = '171';
 importScripts('./src/shared/app-version.js');
 
 const APP_VERSION = String(self.TEACHHELPER_APP_VERSION || 'dev');
@@ -121,6 +121,7 @@ const APP_SHELL = [
   './src/modules/grades/app.html',
   './src/modules/grades/app.css',
   './src/modules/grades/app.js',
+  './src/modules/grades/be2-csv.js',
   './src/modules/grades/grade-calculations.js',
   './src/modules/grades/bridge.js',
   './src/modules/grades/percentile-rank.js',

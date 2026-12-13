@@ -1,5 +1,5 @@
 const PERCENTILE_RANK_IMAGE_WIDTH_PX = 1212;
-const PERCENTILE_RANK_IMAGE_HEIGHT_PX = 470;
+const PERCENTILE_RANK_IMAGE_HEIGHT_PX = 405;
 export const PERCENTILE_RANK_IMAGE_WIDTH_EMU = 5760000;
 export const PERCENTILE_RANK_IMAGE_HEIGHT_EMU = Math.round(
   PERCENTILE_RANK_IMAGE_WIDTH_EMU
@@ -10,6 +10,7 @@ const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
 const BACKGROUND = "#ffffff";
 const TEXT = "#1e252b";
 const BAR_BACKGROUND = "#ccddec";
+const BAR_DIVIDER = "#93abc3";
 const BAR_TEXT = "#214564";
 const BLUE = "#174b7d";
 const BORDER = "#537fa9";
@@ -78,6 +79,28 @@ function roundedRect(ctx, x, y, width, height, radius) {
   ctx.closePath();
 }
 
+function drawGroupBrace(ctx, left, right, barTop) {
+  const center = (left + right) / 2;
+  const braceY = barTop - 19;
+  const tipY = braceY - 18;
+
+  ctx.beginPath();
+  ctx.moveTo(left, barTop);
+  ctx.quadraticCurveTo(left, braceY, left + 24, braceY);
+  ctx.lineTo(center - 26, braceY);
+  ctx.quadraticCurveTo(center - 8, braceY, center, tipY);
+  ctx.quadraticCurveTo(center + 8, braceY, center + 26, braceY);
+  ctx.lineTo(right - 24, braceY);
+  ctx.quadraticCurveTo(right, braceY, right, barTop);
+  ctx.strokeStyle = BORDER;
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.fillStyle = TEXT;
+  ctx.font = `700 28px ${PERCENTILE_RANK_FONT_FAMILY}`;
+  ctx.fillText("Gesamte Lerngruppe", center, tipY - 10);
+}
+
 function drawComparisonLabel(ctx, label, startX, endX, y) {
   const padding = 22;
   const maxWidth = endX - startX - padding * 2;
@@ -117,8 +140,36 @@ function drawLabelOverConnector(ctx, text, x, y) {
   ctx.fillText(text, x, y);
 }
 
+function drawRankArrow(ctx, x, tipY, bottom) {
+  const headBaseY = tipY + 14;
+  const headHalfWidth = 10;
+
+  ctx.strokeStyle = BLUE;
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(x, bottom);
+  ctx.lineTo(x, headBaseY);
+  ctx.stroke();
+
+  ctx.fillStyle = BLUE;
+  ctx.beginPath();
+  ctx.moveTo(x, tipY);
+  ctx.lineTo(x + headHalfWidth, headBaseY);
+  ctx.lineTo(x - headHalfWidth, headBaseY);
+  ctx.closePath();
+  ctx.fill();
+}
+
 function drawExplanation(ctx, value, top, markerX) {
-  const width = 920;
+  const lines = [
+    "Deine Leistung ist besser als die von",
+    `${formatPercentileRank(value)} % der anderen Lernenden („Prozentrang“).`
+  ];
+  const horizontalPadding = 18;
+  const lineHeight = 28;
+  ctx.font = `400 28px ${PERCENTILE_RANK_FONT_FAMILY}`;
+  const textWidth = Math.max(...lines.map((line) => ctx.measureText(line).width));
+  const width = Math.ceil(textWidth) + horizontalPadding * 2;
   const radius = 12;
   const connectorInset = radius + 4;
   const centeredLeft = (PERCENTILE_RANK_IMAGE_WIDTH_PX - width) / 2;
@@ -126,12 +177,8 @@ function drawExplanation(ctx, value, top, markerX) {
   const maxLeft = markerX - connectorInset;
   const left = Math.min(Math.max(centeredLeft, minLeft), maxLeft);
   const centerX = left + width / 2;
-  const boldFont = `700 28px ${PERCENTILE_RANK_FONT_FAMILY}`;
-  const regularFont = `400 28px ${PERCENTILE_RANK_FONT_FAMILY}`;
-  const takeaway = `${formatPercentileRank(value)} % der anderen Lernenden`;
-  const suffix = " („Prozentrang“).";
 
-  roundedRect(ctx, left, top, width, 96, radius);
+  roundedRect(ctx, left, top, width, 72, radius);
   ctx.fillStyle = EXPLANATION_BACKGROUND;
   ctx.fill();
   ctx.strokeStyle = BORDER;
@@ -140,17 +187,9 @@ function drawExplanation(ctx, value, top, markerX) {
 
   ctx.fillStyle = BLUE;
   ctx.textAlign = "center";
-  ctx.font = boldFont;
-  ctx.fillText("Deine Leistung ist besser als die von", centerX, top + 37);
-
-  const takeawayWidth = ctx.measureText(takeaway).width;
-  ctx.font = regularFont;
-  const startX = centerX - (takeawayWidth + ctx.measureText(suffix).width) / 2;
-  ctx.textAlign = "left";
-  ctx.font = boldFont;
-  ctx.fillText(takeaway, startX, top + 73);
-  ctx.font = regularFont;
-  ctx.fillText(suffix, startX + takeawayWidth, top + 73);
+  lines.forEach((line, index) => {
+    ctx.fillText(line, centerX, top + (index + 1) * lineHeight);
+  });
 }
 
 function drawPercentileRankCanvas(ctx, percentile) {
@@ -168,18 +207,21 @@ function drawPercentileRankCanvas(ctx, percentile) {
     text: `${percent} %`
   }));
   const tickLength = 10;
+  const scaleLabelY = barBottom + 37;
+  const quartileLineHeight = 32;
   const markerX = barX + (value / 100) * barWidth;
   const markerY = barY + barHeight / 2;
-  const explanationTop = 352;
+  const markerRadius = 16;
+  const markerOutlineWidth = 4;
+  const arrowTipY = markerY + markerRadius + markerOutlineWidth / 2 + 5;
+  const explanationTop = scaleLabelY + quartileLineHeight + 20;
 
   ctx.fillStyle = BACKGROUND;
   ctx.fillRect(0, 0, width, height);
 
-  ctx.fillStyle = TEXT;
-  ctx.font = `700 28px ${PERCENTILE_RANK_FONT_FAMILY}`;
-  ctx.fillText("Deine Leistung im Vergleich zur Lerngruppe", 28, 40);
-
   ctx.textAlign = "center";
+  drawGroupBrace(ctx, barX, barX + barWidth, barY);
+
   ctx.fillStyle = BAR_BACKGROUND;
   ctx.fillRect(barX, barY, barWidth, barHeight);
   ctx.strokeStyle = BORDER;
@@ -192,36 +234,39 @@ function drawPercentileRankCanvas(ctx, percentile) {
   });
   ctx.stroke();
 
+  if (value > 0 && value < 100) {
+    ctx.strokeStyle = BAR_DIVIDER;
+    ctx.beginPath();
+    ctx.moveTo(markerX, barY);
+    ctx.lineTo(markerX, barBottom);
+    ctx.stroke();
+  }
+
   ctx.fillStyle = BAR_TEXT;
   ctx.font = `600 26px ${PERCENTILE_RANK_FONT_FAMILY}`;
-  drawComparisonLabel(ctx, "Schlechtere Leistung als du", barX, markerX, markerY + 9);
-  drawComparisonLabel(ctx, "Bessere Leistung als du", markerX, barX + barWidth, markerY + 9);
+  drawComparisonLabel(ctx, "Schlechtere Leistungen als Deine", barX, markerX, markerY + 9);
+  drawComparisonLabel(ctx, "Bessere Leistungen als Deine", markerX, barX + barWidth, markerY + 9);
 
-  ctx.strokeStyle = BLUE;
-  ctx.lineWidth = 5;
-  ctx.beginPath();
-  ctx.moveTo(markerX, markerY);
-  ctx.lineTo(markerX, explanationTop);
-  ctx.stroke();
+  drawRankArrow(ctx, markerX, arrowTipY, explanationTop);
 
   ctx.beginPath();
-  ctx.arc(markerX, markerY, 16, 0, Math.PI * 2);
+  ctx.arc(markerX, markerY, markerRadius, 0, Math.PI * 2);
   ctx.fillStyle = BLUE;
   ctx.fill();
   ctx.strokeStyle = BACKGROUND;
-  ctx.lineWidth = 4;
+  ctx.lineWidth = markerOutlineWidth;
   ctx.stroke();
 
   ctx.font = `400 30px ${PERCENTILE_RANK_FONT_FAMILY}`;
   ticks.forEach(({ text, x }) => {
-    drawLabelOverConnector(ctx, text, x, barBottom + 37);
+    drawLabelOverConnector(ctx, text, x, scaleLabelY);
   });
 
   ctx.font = `400 33px ${PERCENTILE_RANK_FONT_FAMILY}`;
   QUARTILE_LABELS.forEach((label, index) => {
     const x = barX + (index + 0.5) * quartileWidth;
     label.forEach((line, lineIndex) => {
-      drawLabelOverConnector(ctx, line, x, barBottom + 80 + lineIndex * 39);
+      drawLabelOverConnector(ctx, line, x, scaleLabelY + lineIndex * quartileLineHeight);
     });
   });
 

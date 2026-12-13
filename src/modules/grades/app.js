@@ -30,6 +30,7 @@ import {
 } from "./percentile-rank.js";
 import {
   cleanExpectationHorizonLatexTask,
+  extractExpectationHorizonLatexFormalData,
   findExpectationHorizonLatexItemLists,
   findExpectationHorizonLatexMatchingDelimiter,
   inspectExpectationHorizonLatexSubTasks,
@@ -41,8 +42,10 @@ import {
   GRADE_DEFICIT_THRESHOLD_DEFAULT,
   isGradeValueBelowThreshold,
   normalizeGradeDeficitThreshold,
+  parseGradeBeValue,
   parseGradeValue
 } from "./grade-calculations.js";
+import { decodeGradeBe2Csv, parseGradeBe2Csv } from "./be2-csv.js";
 import { installAppTooltips } from "../../shared/app-tooltips.js";
 import { createMessageApi } from "../../shared/messages.js";
 import {
@@ -66,6 +69,7 @@ import {
   validateDocxTemplateFile,
   withTimeout
 } from "../../shared/file-guards.js";
+import { isCsvFile } from "../../shared/file-io.js";
 import {
   COURSE_GRADE_LEVELS,
   normalizeCourseGradeLevel
@@ -1190,21 +1194,6 @@ function gradeTestScaleSettingsEqual(a = null, b = null) {
   const left = normalizeGradeTestScaleSettings(a);
   const right = normalizeGradeTestScaleSettings(b);
   return JSON.stringify(left) === JSON.stringify(right);
-}
-
-function parseGradeBeValue(raw) {
-  const text = String(raw ?? "").trim().replace(".", ",");
-  if (!text) {
-    return { valid: true, value: null };
-  }
-  if (!/^\d+(?:,\d)?$/.test(text)) {
-    return { valid: false, value: null };
-  }
-  const value = Number(text.replace(",", "."));
-  if (!Number.isFinite(value) || value < 0 || Math.abs(value * 2 - Math.round(value * 2)) > 0.0000001) {
-    return { valid: false, value: null };
-  }
-  return { valid: true, value: Math.round(value * 2) / 2 };
 }
 
 function splitGradeTestItemBeSuffix(text) {
@@ -2961,6 +2950,7 @@ class GradesApp {
     this.expectationHorizonIncludePercentile = true;
     this.expectationHorizonIncludePercentBoundaries = true;
     this.expectationHorizonIncludeLatexSolutions = true;
+    this.expectationHorizonIncludeLatexFormalData = true;
     this.expectationHorizonPercentBoundaryMode = EXPECTATION_HORIZON_PERCENT_BOUNDARY_MODE_DEFAULT;
     this.expectationHorizonStoredTemplate = null;
     this.expectationHorizonStoredTemplateLoaded = false;
@@ -2978,6 +2968,7 @@ class GradesApp {
     this.gradeTaskCompetenceDialogRenderFrame = 0;
     this.gradeAccommodationDialogDraft = null;
     this.gradeExpectationHorizonCommentDialogState = null;
+    this.gradeBe2ImportSession = null;
     this.boundGradesEntryTableScroll = null;
     this.syncingGradesEntryTableStickyScrollbar = false;
     this.learnerSearch = null;
@@ -2986,6 +2977,7 @@ class GradesApp {
     this.refs = {
 
       viewGradesEntryBtn: document.querySelector("#view-grades-entry-btn"),
+      learnerSearchSection: document.querySelector("#learner-search-section"),
       learnerSearchBtn: document.querySelector("#learner-search-btn"),
       viewTutorialBtn: document.querySelector("#view-tutorial-btn"),
       viewSettingsBtn: document.querySelector("#view-settings-btn"),
@@ -3008,15 +3000,27 @@ class GradesApp {
       sidebarGradeDeficitFollowUpSection: document.querySelector("#sidebar-grade-deficit-followup-section"),
       sidebarGradeSimulationSection: document.querySelector("#sidebar-grade-simulation-section"),
       sidebarGradeAccommodationSection: document.querySelector("#sidebar-grade-accommodation-section"),
-      sidebarGradePrivacyToggleBtn: document.querySelector("#sidebar-grade-privacy-toggle-btn"),
+      sidebarGradePrivacyControl: document.querySelector("#sidebar-grade-privacy-section .sidebar-grade-segment-control"),
+      sidebarGradePrivacyInputs: document.querySelectorAll('input[name="sidebar-grade-privacy"]'),
       sidebarGradeNameOrderInputs: document.querySelectorAll("[data-grade-name-order]"),
       sidebarGradeClassSortControl: document.querySelector("#sidebar-grade-class-sort-control"),
       sidebarGradeClassSortToggle: document.querySelector("#sidebar-grade-class-sort-toggle"),
       sidebarGradeDisplaySystemInputs: document.querySelectorAll("[data-grade-display-system]"),
       sidebarGradePredicateSuffixInputs: document.querySelectorAll("[data-grade-predicate-suffixes]"),
-      sidebarGradeClassFlairInputs: document.querySelectorAll("[data-grade-class-flairs]"),
+      sidebarGradeClassFlairToggle: document.querySelector("#sidebar-grade-class-flair-toggle"),
       sidebarGradeExpandItems: document.querySelector("#sidebar-grade-expand-items"),
       sidebarGradeExpandSubTasks: document.querySelector("#sidebar-grade-expand-subtasks"),
+      sidebarGradeBe2ImportBtn: document.querySelector("#sidebar-grade-be2-import-btn"),
+      gradeBe2ImportDialog: document.querySelector("#grade-be2-import-dialog"),
+      gradeBe2ImportForm: document.querySelector("#grade-be2-import-form"),
+      gradeBe2ImportFile: document.querySelector("#grade-be2-import-file"),
+      gradeBe2ImportParticipants: document.querySelector("#grade-be2-import-participants"),
+      gradeBe2ImportSelectAll: document.querySelector("#grade-be2-import-select-all"),
+      gradeBe2ImportDeselectAll: document.querySelector("#grade-be2-import-deselect-all"),
+      gradeBe2ImportRowCount: document.querySelector("#grade-be2-import-row-count"),
+      gradeBe2ImportStatus: document.querySelector("#grade-be2-import-status"),
+      gradeBe2ImportCancel: document.querySelector("#grade-be2-import-cancel"),
+      gradeBe2ImportSubmit: document.querySelector("#grade-be2-import-submit"),
       sidebarGradePrintBtn: document.querySelector("#sidebar-grade-print-btn"),
       sidebarGradeExpectationBtn: document.querySelector("#sidebar-grade-expectation-btn"),
       sidebarGradeCompetenceExpectationsBtn: document.querySelector("#sidebar-grade-competence-expectations-btn"),
@@ -3195,6 +3199,7 @@ class GradesApp {
       expectationHorizonDropzone: document.querySelector("#expectation-horizon-dropzone"),
       expectationHorizonLatexDropzone: document.querySelector("#expectation-horizon-latex-dropzone"),
       expectationHorizonLatexSolutionsToggle: document.querySelector("#expectation-horizon-latex-solutions-toggle"),
+      expectationHorizonLatexFormalDataToggle: document.querySelector("#expectation-horizon-latex-formal-data-toggle"),
       expectationHorizonPercentileToggle: document.querySelector("#expectation-horizon-percentile-toggle"),
       expectationHorizonPercentBoundariesToggle: document.querySelector("#expectation-horizon-percent-boundaries-toggle"),
       expectationHorizonPercentBoundaryModeField: document.querySelector("#expectation-horizon-percent-boundary-mode-field"),
@@ -3660,6 +3665,7 @@ class GradesApp {
   prepareVaultSessionLock() {
     document.body.inert = true;
     this.vaultUiGeneration = (this.vaultUiGeneration || 0) + 1;
+    this.closeGradeBe2ImportDialog();
     this.courseDialogRosterImportToken += 1;
     this.courseStudentCountsRefreshToken += 1;
     this.gradeCourseLoadGeneration += 1;
@@ -3673,6 +3679,7 @@ class GradesApp {
 
   clearVaultSession() {
     this.vaultUiGeneration = (this.vaultUiGeneration || 0) + 1;
+    this.closeGradeBe2ImportDialog();
     this.courseDialogRosterImportToken += 1;
     this.courseStudentCountsRefreshToken += 1;
     this.gradeCourseLoadGeneration += 1;
@@ -10972,11 +10979,6 @@ class GradesApp {
       this.scheduleGradePrivacyFocusedStudentIntoView();
       return;
     }
-    const privacyToggleButton = event.target.closest("button[data-grade-privacy-toggle='1']");
-    if (privacyToggleButton) {
-      this.handleGradePrivacyToggleRequest(event);
-      return;
-    }
     const activateButton = event.target.closest("button[data-grade-activate-assessment]");
     if (activateButton) {
       event.stopPropagation();
@@ -12165,11 +12167,16 @@ class GradesApp {
         this.notifyParentTutorialStartRequest();
       });
     }
-    if (this.refs.sidebarGradePrivacyToggleBtn) {
-      this.refs.sidebarGradePrivacyToggleBtn?.addEventListener("click", (event) => {
-        this.handleGradePrivacyToggleRequest(event);
+    this.refs.sidebarGradePrivacyControl?.addEventListener("click", (event) => {
+      event.stopPropagation();
+    });
+    this.refs.sidebarGradePrivacyInputs?.forEach((input) => {
+      input.addEventListener("change", (event) => {
+        if (input.checked && !input.disabled) {
+          this.handleGradePrivacyChangeRequest(input.value === "true", event);
+        }
       });
-    }
+    });
     this.refs.sidebarGradeNameOrderInputs?.forEach((input) => {
       input.addEventListener("change", (event) => {
         if (input.checked) {
@@ -12194,14 +12201,11 @@ class GradesApp {
         }
       });
     });
-    this.refs.sidebarGradeClassFlairInputs?.forEach((input) => {
-      input.addEventListener("change", (event) => {
-        if (input.checked) {
-          this.handleGradeClassFlairVisibilityChangeRequest(input.value, event);
-        }
-      });
+    this.refs.sidebarGradeClassFlairToggle?.addEventListener("change", (event) => {
+      this.handleGradeClassFlairVisibilityChangeRequest(event.currentTarget.checked, event);
     });
     this.bindGradeTestExpansionEvents();
+    this.bindGradeBe2ImportEvents();
     if (this.refs.sidebarGradePrintBtn) {
       this.refs.sidebarGradePrintBtn?.addEventListener("click", (event) => {
         this.handleGradePrintOverviewRequest(event);
@@ -17040,7 +17044,6 @@ class GradesApp {
       target.closest(".grades-master-table")
       || target.closest("#grades-privacy-overlay")
       || target.closest("[data-grade-privacy-nav]")
-      || target.closest("button[data-grade-privacy-toggle='1']")
     ) {
       return false;
     }
@@ -17284,17 +17287,14 @@ class GradesApp {
     });
   }
 
-  handleGradePrivacyToggleRequest(event = null) {
-    if (this.privacyFocusedGradeStudentId) {
-      this.tryExitGradePrivacyMode(event);
-      return;
+  handleGradePrivacyChangeRequest(enabled, event = null) {
+    if (!enabled) {
+      if (this.tryExitGradePrivacyMode(event)) return;
+    } else if (this.commitVisibleGradeInputs()) {
+      this.activeGradeOverrideContext = null;
+      if (this.tryEnterGradePrivacyMode(event)) return;
     }
-    if (!this.commitVisibleGradeInputs()) {
-      this.updateSidebarGradePrivacyToggleState();
-      return;
-    }
-    this.activeGradeOverrideContext = null;
-    this.tryEnterGradePrivacyMode(event);
+    this.updateSidebarGradePrivacyToggleState();
   }
 
   handleGradeNameOrderChangeRequest(value, event = null) {
@@ -17399,17 +17399,14 @@ class GradesApp {
     });
   }
 
-  handleGradeClassFlairVisibilityChangeRequest(value, event = null) {
+  handleGradeClassFlairVisibilityChangeRequest(checked, event = null) {
     event?.stopPropagation?.();
     if (!this.shouldShowSidebarGradeNameOrderToggle() || this.locked || !this.canAccessGradeVault()) {
       this.updateSidebarGradeClassFlairToggleState();
       return;
     }
-    const showClassFlairs = String(value) !== "false";
-    this.runAfterSegmentControlSlide(event, () => {
-      this.gradesShowClassFlairs = showClassFlairs;
-      this.updateSidebarGradeClassFlairToggleState();
-    });
+    this.gradesShowClassFlairs = checked;
+    this.updateSidebarGradeClassFlairToggleState();
   }
 
   applyGradeClassFlairVisibility() {
@@ -19204,11 +19201,19 @@ class GradesApp {
       this.expectationHorizonIncludeLatexSolutions = !this.expectationHorizonIncludeLatexSolutions;
       this.syncExpectationHorizonGenerateState();
     });
+    this.refs.expectationHorizonLatexFormalDataToggle?.addEventListener("click", () => {
+      if (this.expectationHorizonGenerating) {
+        return;
+      }
+      this.expectationHorizonIncludeLatexFormalData = !this.expectationHorizonIncludeLatexFormalData;
+      this.syncExpectationHorizonGenerateState();
+    });
     this.refs.expectationHorizonPercentileToggle?.addEventListener("click", () => {
       if (this.expectationHorizonGenerating) {
         return;
       }
       this.expectationHorizonIncludePercentile = !this.expectationHorizonIncludePercentile;
+      this.expectationHorizonPercentileUserEdited = true;
       this.syncExpectationHorizonGenerateState();
     });
     this.refs.expectationHorizonPercentBoundariesToggle?.addEventListener("click", () => {
@@ -20028,11 +20033,13 @@ class GradesApp {
     this.expectationHorizonTemplateFile = null;
     this.expectationHorizonGenerating = false;
     this.resetExpectationHorizonPrintExport();
-    this.expectationHorizonIncludePercentile = true;
     this.expectationHorizonIncludePercentBoundaries = true;
     this.expectationHorizonIncludeLatexSolutions = true;
+    this.expectationHorizonIncludeLatexFormalData = true;
+    this.expectationHorizonPercentileUserEdited = false;
     this.expectationHorizonPercentBoundaryMode = EXPECTATION_HORIZON_PERCENT_BOUNDARY_MODE_DEFAULT;
     const context = this.getExpectationHorizonCourseContext();
+    this.expectationHorizonIncludePercentile = context.values?.isMakeupAssessment !== true;
     await this.ensureStoredExpectationHorizonTemplateLoaded();
     this.loadTemporaryExpectationHorizonTemplateFile(context);
     if (this.refs.expectationHorizonFile) {
@@ -20217,6 +20224,13 @@ class GradesApp {
         this.expectationHorizonIncludeLatexSolutions ? "true" : "false"
       );
     }
+    if (this.refs.expectationHorizonLatexFormalDataToggle) {
+      this.refs.expectationHorizonLatexFormalDataToggle.disabled = this.expectationHorizonGenerating;
+      this.refs.expectationHorizonLatexFormalDataToggle.setAttribute(
+        "aria-checked",
+        this.expectationHorizonIncludeLatexFormalData ? "true" : "false"
+      );
+    }
     if (this.refs.expectationHorizonPercentileToggle) {
       this.refs.expectationHorizonPercentileToggle.disabled = this.expectationHorizonGenerating;
       this.refs.expectationHorizonPercentileToggle.setAttribute(
@@ -20344,6 +20358,7 @@ class GradesApp {
       return false;
     }
     const includeSolutions = this.expectationHorizonIncludeLatexSolutions;
+    const includeFormalData = this.expectationHorizonIncludeLatexFormalData;
     try {
       const { draft, assessment } = this.getActiveGradeTestContext();
       if (!draft) throw new Error("Bitte zuerst eine BE-Leistung öffnen.");
@@ -20356,6 +20371,7 @@ class GradesApp {
         this.setExpectationHorizonStatus("In der LaTeX-Datei wurden keine nicht auskommentierten Aufgabe-Umgebungen gefunden.", "error");
         return false;
       }
+      const formalData = includeFormalData ? extractExpectationHorizonLatexFormalData(latexText) : null;
       const subTaskCount = taskEntries.reduce((count, entry) => count + (entry.subTasks?.length || 0), 0);
       const subTaskSummary = subTaskCount ? ` mit ${subTaskCount} Teilaufgabe${subTaskCount === 1 ? "" : "n"}` : "";
       const itemListCount = taskEntries.reduce((count, entry) => count + (entry.itemSources || [])
@@ -20365,8 +20381,11 @@ class GradesApp {
       const pointsNote = taskEntries.some((entry) => entry.subTaskMaxBe)
         ? " LaTeX-Punkteverteilungen füllen leere BE1-Felder."
         : subTaskCount ? " Neue Teilaufgaben erhalten zunächst leere BE1-Felder." : "";
+      const formalDataNote = formalData
+        ? "\n\nBei beiden Optionen werden fehlende formale Daten aus dem Klausurkopf übernommen."
+        : "";
       const shouldUpdateTable = await this.showConfirmMessage(
-        `Die LaTeX-Datei enthält ${taskEntries.length} Aufgabe${taskEntries.length === 1 ? "" : "n"}${subTaskSummary}. Soll die BE-Tabelle entsprechend ergänzt werden?${pointsNote}${itemListNote}`,
+        `Die LaTeX-Datei enthält ${taskEntries.length} Aufgabe${taskEntries.length === 1 ? "" : "n"}${subTaskSummary}. Soll die BE-Tabelle entsprechend ergänzt werden?${pointsNote}${itemListNote}${formalDataNote}`,
         {
           title: "BE-Tabelle in der App anpassen?",
           okText: "Auch BE-Tabelle ergänzen",
@@ -20427,21 +20446,34 @@ class GradesApp {
           }
         ])
       });
-      if (getGradeTestStructureEditState(this.getActiveGradeTestContext().draft) !== initialState || this.expectationHorizonTemplateFile !== currentTemplate) {
+      const { draft: latestDraft } = this.getActiveGradeTestContext();
+      if (getGradeTestStructureEditState(latestDraft) !== initialState || this.expectationHorizonTemplateFile !== currentTemplate) {
         throw new Error("Die BE-Leistung wurde während des Imports geändert. Bitte die LaTeX-Datei erneut importieren.");
       }
+      const currentValues = formalData && this.refs?.gradesEntryContent ? this.readGradesEntryEditorValues() : latestDraft;
+      const formalDataChanges = formalData ? this.getExpectationHorizonLatexFormalDataChanges(formalData, currentValues) : {};
+      const hasFormalDataChanges = Object.keys(formalDataChanges).length > 0;
       const template = {
         name: this.makeLatexAugmentedExpectationHorizonTemplateName(file),
         bytes,
         taskRowIds: rowTasks.map((task) => task.id)
       };
-      if (!this.storeTemporaryExpectationHorizonTemplateFile(template, importPlan.changed ? { testTasks: gradeTasks } : {})) {
+      if (!this.storeTemporaryExpectationHorizonTemplateFile(template, {
+        ...(importPlan.changed ? { testTasks: gradeTasks } : {}),
+        ...(hasFormalDataChanges ? { formalData: formalDataChanges } : {})
+      })) {
         throw new Error("Die ergänzte EWH-Vorlage konnte nicht übernommen werden.");
       }
-      if (importPlan.changed) this.renderGradesView();
+      if (formalDataChanges.isMakeupAssessment && !this.expectationHorizonPercentileUserEdited) {
+        this.expectationHorizonIncludePercentile = false;
+      }
+      if (importPlan.changed || hasFormalDataChanges) this.renderGradesView();
       this.setExpectationHorizonFileName(`Temporäre Vorlage: ${template.name}`);
+      const importStatus = this.formatExpectationHorizonLatexImportStatus(
+        taskEntries.length, subTaskSummary, shouldUpdateTable ? importPlan : null
+      );
       this.setExpectationHorizonStatus(
-        this.formatExpectationHorizonLatexImportStatus(taskEntries.length, subTaskSummary, shouldUpdateTable ? importPlan : null),
+        hasFormalDataChanges ? `${importStatus} Formale Daten wurden ergänzt.` : importStatus,
         "success"
       );
       this.syncExpectationHorizonGenerateState();
@@ -20454,6 +20486,23 @@ class GradesApp {
       this.syncExpectationHorizonGenerateState();
       return false;
     }
+  }
+
+  getExpectationHorizonLatexFormalDataChanges(formalData, values) {
+    const changes = {};
+    if (formalData.assessmentNumber !== null && normalizeGradeAssessmentNumber(values.assessmentNumber) === null) {
+      changes.assessmentNumber = formalData.assessmentNumber;
+    }
+    if (formalData.topic && !normalizeGradeAssessmentTopic(values.topic)) {
+      changes.topic = formalData.topic;
+    }
+    if (formalData.examDurationMinutes !== null && normalizeGradeAssessmentExamDurationMinutes(values.examDurationMinutes) === null) {
+      changes.examDurationMinutes = formalData.examDurationMinutes;
+    }
+    if (formalData.isMakeupAssessment && values.isMakeupAssessment !== true) {
+      changes.isMakeupAssessment = true;
+    }
+    return changes;
   }
 
   extractExpectationHorizonLatexTaskEntries(text, options = {}) {
@@ -20994,7 +21043,7 @@ class GradesApp {
   }
 
   storeTemporaryExpectationHorizonTemplateFile(template = null, options = {}) {
-    const { draft, assessment } = this.getActiveGradeTestContext();
+    let { draft, assessment } = this.getActiveGradeTestContext();
     if (!draft) return false;
     const testTasks = options.testTasks ?? draft.testTasks ?? assessment?.testTasks;
     const storedTemplate = normalizeGradeAssessmentExpectationHorizonTemplateFile({
@@ -21005,8 +21054,13 @@ class GradesApp {
     if (!storedTemplate || !runtimeTemplate) {
       return false;
     }
+    if ((options.formalData || options.testTasks) && this.refs?.gradesEntryContent) {
+      this.commitVisibleGradesEntryMetadataInputs();
+      ({ draft } = this.getActiveGradeTestContext());
+    }
     this.gradesEntryDraft = {
       ...draft,
+      ...options.formalData,
       ...(options.testTasks ? { testTasks } : {}),
       expectationHorizonTemplateFile: storedTemplate
     };
@@ -21165,6 +21219,9 @@ class GradesApp {
       return [];
     }
     const itemRows = rows.map((task) => Boolean(task.itemOf));
+    const hasItems = itemRows.some(Boolean);
+    const taskFill = "D9D9D9";
+    const subtaskFill = "F2F2F2";
     const replacements = [
       {
         header: "AFB",
@@ -21176,9 +21233,9 @@ class GradesApp {
         targetRowLabels: rows.map((task) => task.label),
         targetPlainLabels: itemRows,
         targetRowFormatting: {
-          fill: "D9D9D9",
-          legacyFills: ["F2F2F2"],
-          shadedRows: rows.map((task) => Boolean(task.items?.length)),
+          taskFill,
+          subtaskFill,
+          rowFills: rows.map((task) => hasItems && !task.itemOf ? (task.parentId ? subtaskFill : taskFill) : null),
           mergedRows: itemRows,
           mergeHeaders: ["Erwartete Prüfungsleistungen", "AFB"]
         },
@@ -21190,7 +21247,7 @@ class GradesApp {
         values: rows.map((task) => this.getExpectationHorizonDetailMaxBe(task))
       }
     ];
-    if (includeItemText && itemRows.some(Boolean)) {
+    if (includeItemText && hasItems) {
       replacements.push({
         header: "Erwartete Prüfungsleistungen",
         values: rows.map((task) => task.itemOf ? this.getExpectationHorizonItemPerformance(task) : null),
@@ -22550,8 +22607,9 @@ class GradesApp {
   updateSidebarGradePrivacyToggleState() {
     const actions = this.refs.sidebarGradePrivacyActions;
     const section = this.refs.sidebarGradePrivacySection;
-    const button = this.refs.sidebarGradePrivacyToggleBtn;
-    if (!actions || !button) {
+    const control = this.refs.sidebarGradePrivacyControl;
+    const inputs = this.refs.sidebarGradePrivacyInputs;
+    if (!actions || !control || !inputs) {
       return;
     }
     const isGradesContext = this.isGradesTopTabActive();
@@ -22566,15 +22624,12 @@ class GradesApp {
     if (section) {
       section.hidden = !isGradesOverview;
     }
-    button.disabled = !canToggle;
-    button.classList.toggle("is-active", isActive);
-    button.classList.toggle("is-inactive", !isActive);
-    button.setAttribute("aria-pressed", isActive ? "true" : "false");
-    button.setAttribute(
-      "aria-label",
-      isActive ? "Datenschutzmodus deaktivieren" : "Datenschutzmodus aktivieren"
-    );
-    button.title = isActive
+    inputs.forEach((input) => {
+      input.disabled = !canToggle;
+      input.checked = (input.value === "true") === isActive;
+    });
+    this.syncSegmentControlSlideStates(control, { animateFromPrevious: true });
+    control.title = isActive
       ? "Datenschutzmodus aktiv"
       : (
         canToggle
@@ -22674,8 +22729,8 @@ class GradesApp {
     this.applyGradeClassFlairVisibility();
     const actions = this.refs.sidebarGradePrivacyActions;
     const section = this.refs.sidebarGradeClassFlairSection;
-    const inputs = this.refs.sidebarGradeClassFlairInputs;
-    if (!actions || !inputs) {
+    const toggle = this.refs.sidebarGradeClassFlairToggle;
+    if (!actions || !toggle) {
       return;
     }
     const isAvailable = this.shouldShowSidebarGradeNameOrderToggle();
@@ -22684,10 +22739,8 @@ class GradesApp {
     if (section) {
       section.hidden = !isAvailable;
     }
-    inputs.forEach((input) => {
-      input.disabled = !canToggle;
-      input.checked = (input.value !== "false") === Boolean(this.gradesShowClassFlairs);
-    });
+    toggle.disabled = !canToggle;
+    toggle.checked = Boolean(this.gradesShowClassFlairs);
   }
 
   updateSidebarGradePrintButtonState() {
@@ -25081,7 +25134,8 @@ class GradesApp {
       [this.refs?.sidebarGradeExpandItems, "button[data-grade-test-items]"],
       [this.refs?.sidebarGradeExpandSubTasks, "button[data-grade-test-toggle-subtasks]"]
     ];
-    if (!controls.some(([input]) => input)) return;
+    const importButton = this.refs?.sidebarGradeBe2ImportBtn;
+    if (!importButton && !controls.some(([input]) => input)) return;
     const isEntry = this.isGradesTopTabActive() && this.currentView === "grades"
       && this.normalizeGradesSubView(this.gradesSubView) === "entry";
     const table = isEntry ? this.refs.gradesEntryContent?.querySelector(".grades-test-entry-table") : null;
@@ -25093,6 +25147,227 @@ class GradesApp {
       input.disabled = inaccessible || buttons.length === 0;
       input.checked = buttons.length > 0 && buttons.every((button) => button.getAttribute("aria-expanded") === "true");
     }
+    if (importButton) {
+      importButton.closest(".sidebar-grade-action-section").hidden = !table;
+      importButton.disabled = !this.getGradeBe2ImportContext(table);
+      if (importButton.disabled && this.gradeBe2ImportSession) this.closeGradeBe2ImportDialog();
+    }
+  }
+
+  bindGradeBe2ImportEvents() {
+    const refs = this.refs;
+    refs.sidebarGradeBe2ImportBtn?.addEventListener("click", () => this.openGradeBe2ImportDialog());
+    refs.gradeBe2ImportCancel?.addEventListener("click", () => this.closeGradeBe2ImportDialog());
+    refs.gradeBe2ImportDialog?.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      this.closeGradeBe2ImportDialog();
+    });
+    this.bindDialogBackdropClose(refs.gradeBe2ImportDialog, () => this.closeGradeBe2ImportDialog());
+    refs.gradeBe2ImportSelectAll?.addEventListener("click", () => this.setGradeBe2ImportAttendance(true));
+    refs.gradeBe2ImportDeselectAll?.addEventListener("click", () => this.setGradeBe2ImportAttendance(false));
+    refs.gradeBe2ImportParticipants?.addEventListener("change", () => {
+      this.setGradeBe2ImportStatus();
+      this.updateGradeBe2ImportControls();
+    });
+    refs.gradeBe2ImportFile?.addEventListener("change", () => {
+      this.setGradeBe2ImportStatus();
+      this.updateGradeBe2ImportControls();
+    });
+    refs.gradeBe2ImportForm?.addEventListener("submit", (event) => {
+      event.preventDefault();
+      void this.submitGradeBe2Import();
+    });
+  }
+
+  getGradeBe2ImportContext(table = this.refs.gradesEntryContent?.querySelector(".grades-test-entry-table")) {
+    const courseId = Number(this.selectedCourseId || 0);
+    const assessmentId = Number(this.selectedGradesEntryAssessmentId || 0);
+    const draft = this.gradesEntryDraft;
+    if (!table || !this.isGradesTopTabActive() || this.currentView !== "grades"
+      || this.normalizeGradesSubView(this.gradesSubView) !== "entry"
+      || draft?.mode !== "test" || !draft.testTasks?.length
+      || Number(draft.courseId) !== courseId || Number(draft.assessmentId || 0) !== assessmentId
+      || this.locked || this.isGradeCourseNavigationUiLocked() || !this.canAccessGradeVault()
+      || !this.isGradeCourseLoaded(courseId) || this.gradeCourseMutationActiveCourseId
+      || this.workspaceClient?.operations?.getGradeCourseActivity?.()?.mutationCourseId) {
+      return null;
+    }
+    return {
+      table, courseId, assessmentId,
+      courseRevision: this.getGradeCourseRevision(courseId),
+      vaultGeneration: this.vaultUiGeneration,
+      navigationGeneration: this.gradeCourseLoadGeneration
+    };
+  }
+
+  openGradeBe2ImportDialog() {
+    const dialog = this.refs.gradeBe2ImportDialog;
+    const context = this.getGradeBe2ImportContext();
+    if (!dialog || dialog.open || !context) return;
+    const participants = this.renderGradeBe2ImportParticipants(this.getGradeBe2ImportStudents(context.courseId));
+    this.gradeBe2ImportSession = { context, participants, controller: new AbortController(), reading: false };
+    this.setGradeBe2ImportStatus();
+    this.updateGradeBe2ImportControls();
+    this.openDialog(dialog);
+  }
+
+  closeGradeBe2ImportDialog() {
+    const dialog = this.refs.gradeBe2ImportDialog;
+    if (!dialog) return;
+    this.gradeBe2ImportSession?.controller.abort();
+    this.gradeBe2ImportSession = null;
+    this.closeDialog(dialog);
+    this.refs.gradeBe2ImportForm.reset();
+    this.refs.gradeBe2ImportParticipants.replaceChildren();
+    this.setGradeBe2ImportStatus();
+    this.updateGradeBe2ImportControls();
+  }
+
+  setGradeBe2ImportStatus(message = "", isError = false) {
+    const status = this.refs.gradeBe2ImportStatus;
+    status.textContent = message;
+    status.classList.toggle("is-error", isError);
+  }
+
+  setGradeBe2ImportAttendance(checked) {
+    const session = this.gradeBe2ImportSession;
+    if (!session || session.reading) return;
+    for (const { checkbox } of session.participants) {
+      checkbox.checked = checked;
+    }
+    this.setGradeBe2ImportStatus();
+    this.updateGradeBe2ImportControls();
+  }
+
+  updateGradeBe2ImportControls() {
+    const { gradeBe2ImportFile, gradeBe2ImportRowCount, gradeBe2ImportSubmit,
+      gradeBe2ImportSelectAll, gradeBe2ImportDeselectAll } = this.refs;
+    const session = this.gradeBe2ImportSession;
+    const reading = session?.reading === true;
+    let rowCount = 0;
+    for (const { checkbox, rowNumber } of session?.participants || []) {
+      checkbox.disabled = reading;
+      rowNumber.textContent = checkbox.checked ? `Datenzeile ${++rowCount}` : "";
+    }
+    const rowCountLabel = rowCount === 1 ? "1 erwartete Datenzeile" : `${rowCount} erwartete Datenzeilen`;
+    gradeBe2ImportRowCount.textContent = session ? rowCountLabel : "";
+    const selectionDisabled = reading || !session?.participants.length;
+    gradeBe2ImportSelectAll.disabled = selectionDisabled;
+    gradeBe2ImportDeselectAll.disabled = selectionDisabled;
+    gradeBe2ImportFile.disabled = reading;
+    gradeBe2ImportSubmit.disabled = reading || !rowCount || !gradeBe2ImportFile.files.length;
+  }
+
+  requireGradeBe2ImportContext(session) {
+    const context = this.getGradeBe2ImportContext();
+    if (!context || Object.keys(context).some((key) => context[key] !== session.context[key])) {
+      throw new Error("Die geöffnete BE-Leistung hat sich geändert. Bitte öffne den Import erneut.");
+    }
+    const students = this.getGradeBe2ImportStudents(context.courseId);
+    if (students.length !== session.participants.length
+      || students.some(({ id }, index) => String(id) !== session.participants[index].id)) {
+      throw new Error("Die Reihenfolge der Teilnehmenden hat sich geändert. Bitte öffne den Import erneut.");
+    }
+    return context;
+  }
+
+  getGradeBe2ImportStudents(courseId) {
+    return this.getSortedGradeStudentsForNameOrder(this.store.listGradeStudents(courseId))
+      .filter((student) => !student?.isPlaceholder && Number(student?.id || 0) > 0);
+  }
+
+  renderGradeBe2ImportParticipants(students) {
+    const list = document.createDocumentFragment();
+    const participants = students.map((student) => {
+      const label = document.createElement("label");
+      label.className = "grade-be2-import-participant";
+      const checkbox = document.createElement("input");
+      checkbox.type = "checkbox";
+      checkbox.defaultChecked = true;
+      const name = document.createElement("span");
+      name.textContent = this.getGradeStudentDisplayName(student);
+      const rowNumber = document.createElement("span");
+      rowNumber.className = "muted";
+      label.append(checkbox, name, rowNumber);
+      list.append(label);
+      return { id: String(student.id), checkbox, rowNumber };
+    });
+    this.refs.gradeBe2ImportParticipants.replaceChildren(list);
+    return participants;
+  }
+
+  async submitGradeBe2Import() {
+    const session = this.gradeBe2ImportSession;
+    const [file] = this.refs.gradeBe2ImportFile.files;
+    if (!session || session.reading || !file) return;
+    const participantIds = session.participants.filter(({ checkbox }) => checkbox.checked).map(({ id }) => id);
+    if (!participantIds.length) return;
+    session.reading = true;
+    this.updateGradeBe2ImportControls();
+    this.setGradeBe2ImportStatus("CSV-Datei wird geprüft …");
+    try {
+      this.requireGradeBe2ImportContext(session);
+      if (!isCsvFile(file)) throw new Error("Bitte eine CSV-Datei auswählen.");
+      assertFileSizeAtMost(file, FILE_LIMITS.CSV_BYTES, "CSV-Datei");
+      const buffer = await readFileArrayBufferWithTimeout(file, { signal: session.controller.signal });
+      if (this.gradeBe2ImportSession !== session) return;
+      const context = this.requireGradeBe2ImportContext(session);
+      const maxInputs = new Map([...context.table.querySelectorAll("input[data-grade-test-task-field='maxBe']")]
+        .map((input) => [input.dataset.taskId, input]));
+      const tasks = getGradeTestScoringTasks(this.gradesEntryDraft.testTasks).map((task) => {
+        const input = maxInputs.get(task.id);
+        const hasPendingMax = input && (input.getAttribute("aria-invalid") === "true" || parseGradeBeValue(input.value).value !== task.maxBe);
+        return hasPendingMax ? { ...task, maxBe: null } : task;
+      });
+      const scores = parseGradeBe2Csv(decodeGradeBe2Csv(buffer), participantIds, tasks);
+      const changed = this.applyGradeBe2Import(context, tasks, scores);
+      this.closeGradeBe2ImportDialog();
+      const message = changed
+        ? `${changed} BE2-Werte im Entwurf aktualisiert. Mit Speichern dauerhaft übernehmen.`
+        : "Die CSV-Datei enthält keine Änderungen an den BE2-Werten.";
+      showModuleToast(message, changed ? "success" : "info", { presentation: "toast" });
+    } catch (error) {
+      if (this.gradeBe2ImportSession === session) {
+        this.setGradeBe2ImportStatus(error.message || "Die CSV-Datei konnte nicht verarbeitet werden.", true);
+      }
+    } finally {
+      if (this.gradeBe2ImportSession === session) {
+        session.reading = false;
+        this.updateGradeBe2ImportControls();
+      }
+    }
+  }
+
+  applyGradeBe2Import({ table, assessmentId }, tasks, scoresByStudent) {
+    const draft = this.gradesEntryDraft;
+    const entries = { ...draft.entries };
+    const changedStudents = [];
+    let changed = 0;
+    for (const [studentId, importedScores] of scoresByStudent) {
+      const entry = entries[studentId] || normalizeGradeDraftEntry(null);
+      const changes = [...importedScores].filter(([taskId, score]) => entry.testScores?.[taskId] !== score);
+      if (!changes.length) continue;
+      entries[studentId] = { ...entry, testScores: { ...entry.testScores, ...Object.fromEntries(changes) } };
+      changedStudents.push(studentId);
+      changed += changes.length;
+    }
+    const tasksById = new Map(tasks.map((task) => [task.id, task]));
+    for (const input of table.querySelectorAll("input[data-grade-test-score='1']")) {
+      const { studentId, taskId } = input.dataset;
+      const score = scoresByStudent.get(studentId)?.get(taskId);
+      if (score === undefined) continue;
+      input.value = formatGradeBeValue(score);
+      this.clearGradeInputInvalidFeedback(input);
+      input.setAttribute("aria-invalid", "false");
+      this.syncGradeTestDeficitFollowUpScoreClass(input, tasksById.get(taskId), score);
+    }
+    if (changed) {
+      this.gradesEntryDraft = { ...draft, entries };
+      this.markGradesEntryDraftDirty();
+      changedStudents.forEach((studentId) => this.refreshVisibleGradeTestResult(studentId, assessmentId || null));
+      this.refreshVisibleGradeTestAverages(assessmentId || null);
+    }
+    return changed;
   }
 
   toggleGradeTestSubTasks(taskId) {
@@ -34201,6 +34476,7 @@ class GradesApp {
       this.refs.viewGradesEntryBtn.disabled = this.locked;
       this.refs.viewGradesEntryBtn.classList.toggle("active", isEntry);
     }
+    if (this.refs.learnerSearchSection) this.refs.learnerSearchSection.hidden = !isGrades || isEntry;
     if (this.refs.learnerSearchBtn) this.refs.learnerSearchBtn.disabled = this.locked;
     if (this.refs.viewSettingsBtn) {
       this.refs.viewSettingsBtn.disabled = this.locked;

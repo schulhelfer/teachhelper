@@ -2,6 +2,139 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { openDomBrowser } from './helpers/dom-browser.mjs';
 
+test('LaTeX ergänzt fehlende formale Daten bei beiden Importoptionen', { timeout: 60000 }, async (t) => {
+  const evaluate = await openDomBrowser(t);
+  const result = await evaluate(async () => {
+    const { createSubtaskHarness } = await import('/tests/helpers/grades-subtask-harness.mjs');
+    const { createDocxFromPreparedTemplate, prepareDocxTemplate } = await import('/src/shared/docx-template.js');
+    const h = await createSubtaskHarness();
+    const { app, store, content, course, students, reset, assessmentId } = h;
+    const html = await (await fetch('/src/modules/grades/app.html')).text();
+    const page = new DOMParser().parseFromString(html, 'text/html');
+    const dialog = document.importNode(page.getElementById('expectation-horizon-dialog'), true);
+    document.body.append(dialog);
+    for (const element of [dialog, ...dialog.querySelectorAll('[id]')]) {
+      app.refs[element.id.replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())] = element;
+    }
+    const templateBytes = new Uint8Array(await (
+      await fetch('/src/modules/grades/expectation-horizon-template.docx')
+    ).arrayBuffer());
+    let updateTable = false;
+    let confirmation = '';
+    const context = () => ({
+      course, students, values: app.readGradesEntryEditorValues(), draft: app.gradesEntryDraft,
+      assessment: store.getGradeAssessment(assessmentId),
+    });
+    app.refs.gradesEntryPanel = document.createElement('div');
+    Object.defineProperty(app, 'activeSchoolYear', { value: store.getActiveSchoolYear() });
+    const render = () => app.renderGradesEntryView(course, students, []);
+    Object.assign(app, {
+      renderGradesView: render,
+      canAccessGradeVault: () => true,
+      courseAllowsGrades: () => true,
+      hideGradePrivacyOverlay() {},
+      bindGradesEntryTableScrollSync() {},
+      getExpectationHorizonCourseContext: context,
+      ensureStoredExpectationHorizonTemplateLoaded: async () => {},
+      getCurrentExpectationHorizonDialogTemplateLabel: () => 'EWH.docx',
+      getCurrentExpectationHorizonTemplateBytes: async () => templateBytes,
+      getCurrentExpectationHorizonTemplateName: () => 'EWH.docx',
+      showConfirmMessage: async (message) => {
+        confirmation = message;
+        return updateTable;
+      },
+      yieldToBrowser: async () => {},
+    });
+    app.bindExpectationHorizonDialogEvents();
+    const toggle = app.refs.expectationHorizonLatexFormalDataToggle;
+    const percentile = app.refs.expectationHorizonPercentileToggle;
+    const header = String.raw`\Klausurkopf{9-1 (NT)}{Beispielfach}{Beispielthema}{}{45}`;
+    const firstTask = String.raw`\begin{Aufgabe}Erste Aufgabe\end{Aufgabe}`;
+    const secondTask = String.raw`\begin{Aufgabe}Zweite Aufgabe\end{Aufgabe}`;
+    const importFile = (...parts) => app.addExpectationHorizonLatexFileToTemplate(new File([parts.join('\n')], 'Aufgaben.tex'));
+    const input = (field) => content.querySelector(`[data-grades-entry-${field}]`);
+    const values = () => [
+      input('number').value, input('topic').value, input('exam-duration').value, input('makeup-assessment').checked,
+    ];
+    const counts = () => app.gradesEntryDraft.testTasks.length;
+    const resetAssessment = () => {
+      store.setGradeTestEntry(students[0].id, assessmentId, { main: 2 });
+      reset([{ id: 'main', maxBe: 5 }], { [students[0].id]: { testScores: { main: 2 } } });
+      app.gradesEntryDraft.yearLevel = 9;
+      render();
+    };
+
+    resetAssessment();
+    await app.openExpectationHorizonDialog();
+    const defaultOn = toggle.getAttribute('aria-checked');
+    const accessibleName = toggle.textContent.trim();
+    const imported = await importFile(header, firstTask);
+    if (!imported) throw new Error(app.refs.expectationHorizonStatus.textContent);
+    const ewhOnly = { imported, fields: values(), taskCount: counts(), confirmation };
+    const defaultPercentile = percentile.getAttribute('aria-checked');
+    const [record] = await app.buildExpectationHorizonStudentRecords(context(), {
+      includePercentile: false,
+      includePercentBoundaries: false,
+    });
+    if (!record) throw new Error('Für den Test wurde kein Erwartungshorizont erzeugt.');
+    const prepared = await prepareDocxTemplate(app.expectationHorizonTemplateFile.bytes);
+    const docx = await createDocxFromPreparedTemplate(prepared, record.replacements, {
+      tableColumnReplacements: record.tableColumnReplacements,
+    });
+    const headerEntry = (await prepareDocxTemplate(docx)).entries.find(({ name }) => name === 'word/header2.xml');
+    const headerXml = new TextDecoder().decode(headerEntry.data);
+
+    resetAssessment();
+    app.gradesEntryDraft.assessmentNumber = 7;
+    render();
+    await app.openExpectationHorizonDialog();
+    percentile.click();
+    percentile.click();
+    updateTable = true;
+    app.yieldToBrowser = async () => {
+      input('topic').value = 'Eigene Eingabe';
+      input('exam-duration').value = '75';
+    };
+    const updated = await importFile(header, firstTask, secondTask);
+    const withTable = {
+      imported: updated, fields: values(), taskCount: counts(), percentile: percentile.getAttribute('aria-checked'),
+    };
+    app.yieldToBrowser = async () => {};
+
+    resetAssessment();
+    updateTable = false;
+    toggle.click();
+    const switchOff = toggle.getAttribute('aria-checked');
+    const importedWithSwitchOff = await importFile(header, firstTask);
+    const switchedOff = { imported: importedWithSwitchOff, fields: values(), confirmation };
+    resetAssessment();
+    await app.openExpectationHorizonDialog();
+    const reopenedOn = toggle.getAttribute('aria-checked');
+    app.selectExpectationHorizonLatexItems = async () => false;
+    const aborted = await importFile(header, firstTask);
+    const cancelled = { imported: aborted, fields: values(), hasTemplate: Boolean(app.expectationHorizonTemplateFile) };
+    return { defaultOn, accessibleName, defaultPercentile, headerXml, ewhOnly, withTable, switchOff, switchedOff, reopenedOn, cancelled };
+  });
+  assert.equal(result.defaultOn, 'true');
+  assert.equal(result.accessibleName, 'Formale Daten aus LaTeX übernehmen');
+  assert.equal(result.defaultPercentile, 'false');
+  assert.match(result.headerXml, /Schriftliche Arbeit 9-1-1 \(NT\)/);
+  assert.match(result.headerXml, /Beispielthema/);
+  assert.equal(result.ewhOnly.imported, true);
+  assert.deepEqual(result.ewhOnly.fields, ['1', 'Beispielthema', '45', true]);
+  assert.equal(result.ewhOnly.taskCount, 1);
+  assert.match(result.ewhOnly.confirmation, /Bei beiden Optionen/);
+  assert.deepEqual(result.withTable, {
+    imported: true, fields: ['7', 'Eigene Eingabe', '75', true], taskCount: 2, percentile: 'true',
+  });
+  assert.equal(result.switchOff, 'false');
+  assert.equal(result.switchedOff.imported, true);
+  assert.deepEqual(result.switchedOff.fields, ['', '', '', false]);
+  assert.doesNotMatch(result.switchedOff.confirmation, /Klausurkopf/);
+  assert.equal(result.reopenedOn, 'true');
+  assert.deepEqual(result.cancelled, { imported: false, fields: ['', '', '', false], hasTemplate: false });
+});
+
 async function importLatexIntoTemplate({ latex, includeSolutions }) {
   const { GradesApp } = await import('/src/modules/grades/app.js?dom-test');
   const { prepareDocxTemplate } = await import('/src/shared/docx-template.js');

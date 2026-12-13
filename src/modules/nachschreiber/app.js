@@ -5,7 +5,7 @@ import { WORKSPACE_STATE_EVENT } from '../../shared/school-data/messages.js';
 import { NACHSCHREIBER_DRAFT_SETTING, normalizeNachschreiberDraft, normalizeNachschreiberSenderName } from '../../shared/school-data/nachschreiber-draft.js';
 import { mountDateCalendar } from './date-calendar.js';
 import { readPdfExamSchedule } from './pdf-schedule.js';
-import { getUsableLessonTimes, mergeExamSchedules, parseExamSchedule, rankExamSuggestions } from './schedule.js';
+import { getUsableLessonTimes, mergeExamSchedules, parseExamSchedule, rankExamSuggestions, WEEKLY_EXAM_WARNING_THRESHOLD } from './schedule.js';
 
 const germanListFormat = new Intl.ListFormat('de');
 const WEEKDAYS = ['Sonntag', 'Montag', 'Dienstag', 'Mittwoch', 'Donnerstag', 'Freitag', 'Samstag'];
@@ -829,6 +829,7 @@ export function mountNachschreiber(root, { sidebar, getLessonTimes = () => [], g
     ownExamCount.textContent = multipleGroups ? `${ownExamCountLabel} (höchste Anzahl)` : ownExamCountLabel;
     const rows = suggestions.map((exam) => {
       const row = doc.createElement('tr');
+      if (exam.ownExamCount >= WEEKLY_EXAM_WARNING_THRESHOLD) row.classList.add('nachschreiber-weekly-exam-warning');
       if (exam.fileName) row.title = exam.fileName;
       const weekday = WEEKDAYS[new Date(`${exam.date}T00:00:00Z`).getUTCDay()];
       const calendarDate = exam.date.split('-').reverse().join('.');

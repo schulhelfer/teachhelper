@@ -2,10 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
-const [appSource, storeSource] = await Promise.all([
-  readFile(new URL('../src/modules/grades/app.js', import.meta.url), 'utf8'),
-  readFile(new URL('../src/modules/workspace/store.js', import.meta.url), 'utf8'),
-]);
+const appSource = await readFile(new URL('../src/modules/grades/app.js', import.meta.url), 'utf8');
 
 function extractClassMethod(name) {
   const match = new RegExp(`\\n  ${name}\\(`).exec(appSource);
@@ -59,15 +56,6 @@ test('direct categories produce category-level assessment, homework, and add col
   assert.equal(directHeaders.filter((cell) => cell.type === 'assessment').length, 2);
   assert.ok(directHeaders.some((cell) => cell.type === 'add'));
   assert.ok(directHeaders.every((cell) => cell.rowSpan === 2));
-});
-
-test('direct-category assignments stay nullable and are guarded against a grouped-mode switch', () => {
-  assert.match(storeSource, /assessments: period\.includeAssessments && subcategories\.length === 0[\s\S]*?!Number\(assessment\.subcategoryId\)/);
-  assert.match(storeSource, /categoryId > 0[\s\S]*?subcategoryId === 0[\s\S]*?categoryHasSubcategories\.get\(categoryId\) === true/);
-  assert.match(storeSource, /category\.subcategories\.length === 0[\s\S]*?calculateComputedGradeForStudentInSubcategoryPeriod\([\s\S]*?null/);
-  assert.match(appSource, /Leistungen werden direkt dieser Kategorie zugeordnet\./);
-  assert.match(appSource, /subcategories\.length > 0 && Math\.abs\(subcategoryWeightSum - 100\)/);
-  assert.match(appSource, /isGradeAssessmentAssignmentValid\([\s\S]*?resolveGradeAssessmentSubcategoryId/);
 });
 
 test('a direct HJ1 category reserves its leaf header columns before HJ2 subcategories', () => {

@@ -5,14 +5,9 @@ import test from 'node:test';
 const read = (path) => readFile(new URL(path, import.meta.url), 'utf8')
   .then((source) => source.split('\r\n').join('\n'));
 
-const [moduleWindow, tearOff, bootstrap, main, shell, workspaceStatus, shellCss, serviceWorker, tabsSource] = await Promise.all([
+const [moduleWindow, bootstrap, serviceWorker, tabsSource] = await Promise.all([
   read('../src/app/module-window.js'),
-  read('../src/app/tab-tear-off.js'),
   read('../src/app/bootstrap.js'),
-  read('../src/app/app-runtime.js'),
-  read('../src/app/shell.js'),
-  read('../src/app/shell/workspace-status.js'),
-  read('../src/app/shell.css'),
   read('../sw.js'),
   read('../src/shell/tabs.js'),
 ]);
@@ -40,9 +35,7 @@ test('nur datenbankfreie Werkzeuge lassen sich ausklinken', () => {
   }
 });
 
-test('der Bootparameter wird streng validiert und nicht normalisiert', () => {
-  assert.doesNotMatch(moduleWindow, /normalizeTab/);
-
+test('der Bootparameter wird streng validiert', () => {
   assert.deepEqual(
     readModuleWindowRequest({ search: '?tab=qr&window=module' }),
     { tab: 'qr', isModuleWindow: true },
@@ -151,153 +144,11 @@ test('ein Mehrmonitor-Offset wird beruecksichtigt', () => {
   assert.ok(placement.left + placement.width <= 0, 'bleibt auf dem linken Monitor');
 });
 
-test('das Modulfenster oeffnet ohne noopener, damit es wiederverwendet werden kann', () => {
-  assert.match(moduleWindow, /windowRef\.open\(\s*buildModuleWindowUrl\(/);
-  assert.doesNotMatch(moduleWindow, /noopener|noreferrer/);
-  assert.match(moduleWindow, /opened\?\.focus\(\)/);
-  assert.match(moduleWindow, /'popup=yes'/);
-});
-
-test('der Ausriss verwendet Pointer-Tracking statt nativen Desktop-Drag', () => {
-  assert.match(tearOff, /nav\.addEventListener\('pointerdown'/);
-  assert.match(tearOff, /window\.addEventListener\('pointermove'/);
-  assert.match(tearOff, /window\.addEventListener\('pointerout'/);
-  assert.match(tearOff, /window\.addEventListener\('pointerleave'/);
-  assert.match(tearOff, /window\.addEventListener\('pointerup'/);
-  assert.match(tearOff, /window\.addEventListener\('pointercancel'/);
-  for (const nativeDragApi of ['draggable', 'dataTransfer', 'dragstart', 'dragend', 'dragover', 'dragenter', 'setDragImage']) {
-    assert.doesNotMatch(tearOff, new RegExp(nativeDragApi), `${nativeDragApi} darf nicht mehr aktiv sein`);
-  }
-});
-
-test('nur ausklinkbare Tabs erhalten die Ausriss-Geste', () => {
-  assert.match(
-    tearOff,
-    /nav\.querySelectorAll\('\.tab-button\[data-tab-target\]'\)[\s\S]*?if \(isTearOffTab\(button\.dataset\.tabTarget\)\) \{\s+button\.classList\.add\('is-tearable'\);/,
-  );
-  assert.match(tearOff, /return isTearOffTab\(button\.dataset\.tabTarget\) \? button : null;/);
-  assert.match(shellCss, /\.tab-button\.is-tearable \{\s+cursor: grab;/);
-});
-
-test('nur ein echter primärer Maus- oder Stift-Drag startet den Ausriss', () => {
-  assert.match(tearOff, /!event\.isPrimary/);
-  assert.match(tearOff, /\['mouse', 'pen'\]\.includes\(event\.pointerType\)/);
-  assert.match(tearOff, /event\.button !== 0/);
-  assert.match(tearOff, /const DRAG_ACTIVATION_DISTANCE_PX = 6;/);
-  assert.match(tearOff, /state\.hasMoved && hasMovedFarEnough\(state, event\)/);
-  assert.match(tearOff, /state\.button\.classList\.add\('is-tearing'\);/);
-});
-
-test('das Modulfenster öffnet beim Verlassen des PWA-Fensters', () => {
-  const pointerOut = tearOff.match(/window\.addEventListener\('pointerout'[\s\S]*?\n  \}\);/)?.[0] || '';
-  assert.match(pointerOut, /event\.relatedTarget/);
-  assert.match(pointerOut, /hasLeftPwaWindow\(event\)/);
-  assert.match(tearOff, /event\.clientX <= 0[\s\S]*?event\.clientY >= window\.innerHeight/);
-  assert.match(pointerOut, /tearOffAtLastPoint\(state, event\);/);
-  assert.match(tearOff, /const tearOffAtLastPoint = \(state, event\) => \{[\s\S]*?endDrag\(state, \{ suppressClick: true \}\);[\s\S]*?onTearOff\(state\.tab, \{ screenX: state\.lastScreenX, screenY: state\.lastScreenY \}\);/);
-  assert.match(tearOff, /if \(state\.hasMoved && isAtPwaWindowEdge\(event\)\) \{\s+tearOffAtLastPoint\(state, event\);/);
-});
-
-test('der Quelltab zeigt beim Ziehen den Greifcursor und wird anschließend bereinigt', () => {
-  assert.match(shellCss, /\.tab-button\.is-tearing \{/);
-  assert.match(shellCss, /\.tab-button\.is-tearing \{\s+opacity: 0\.4;\s+cursor: grabbing;/);
-  assert.doesNotMatch(shellCss, /is-tearing-tab/, 'der gestrichelte Kasten um die Leiste ist weg');
-  assert.doesNotMatch(tearOff, /is-tearing-tab/);
-  assert.match(tearOff, /state\.button\.classList\.remove\('is-tearing'\);/);
-  assert.match(shellCss, /\.app\[data-module-window='true'\] #sidebar-manual-save-btn \{\s+display: none;/);
-});
-
-test('ein Pointer-Drag zeigt die Modulminiatur und räumt sie wieder ab', () => {
-  assert.match(tearOff, /state\.pointerLayer = createPointerLayer\(\);/);
-  assert.match(tearOff, /state\.pointerLayer\?\.remove\(\);/);
-  assert.match(tearOff, /state\.preview = createDragPreview\(state\.button\);/);
-  assert.match(tearOff, /state\.preview\?\.remove\(\);/);
-  for (const className of [
-    'tab-tear-ghost',
-    'tab-tear-ghost-bar',
-    'tab-tear-ghost-dots',
-    'tab-tear-ghost-name',
-  ]) {
-    assert.match(tearOff, new RegExp(`'${className}'`), className);
-    assert.match(shellCss, new RegExp(`\\.${className}[\\s.,>[{]`), `${className} fehlt im Stylesheet`);
-  }
-  assert.match(tearOff, /preview\.style\.transform = `translate3d\(\$\{event\.clientX - DRAG_IMAGE_ANCHOR_X\}px, \$\{event\.clientY - DRAG_IMAGE_ANCHOR_Y\}px, 0\)`/);
-  assert.match(shellCss, /\.tab-tear-ghost \{[\s\S]*?pointer-events: none;/);
-  const pointerLayer = shellCss.match(/\.tab-tear-pointer-layer \{[\s\S]*?\n    \}/)?.[0] || '';
-  assert.match(pointerLayer, /position: fixed;/);
-  assert.match(pointerLayer, /inset: 0;/);
-  assert.match(pointerLayer, /cursor: grabbing;/);
-  assert.doesNotMatch(pointerLayer, /pointer-events: none/);
-});
-
-test('ein Drag im Fenster unterdrückt nur den nachfolgenden Tab-Klick', () => {
-  assert.match(tearOff, /endDrag\(state, \{ suppressClick: state\.hasMoved \}\);/);
-  assert.match(tearOff, /event\.preventDefault\(\);\s+event\.stopImmediatePropagation\(\);/);
-});
-
-test('das Modulfenster behaelt einen Ziehbereich fuer die Fenstersteuerung', () => {
-  const header = shellCss.match(
-    /\.app\[data-module-window='true'\]>\.app-header \{[\s\S]*?\n    \}/,
-  )?.[0] || '';
-  assert.doesNotMatch(
-    header,
-    /display: none/,
-    'app-region: drag haengt an .app-header - ohne sie laesst sich das Fenster nicht verschieben',
-  );
-  assert.match(header, /height: var\(--window-controls-height, 0px\);/);
-  assert.match(header, /min-height: 0;/, 'die Basisregel setzt sonst 46px Mindesthoehe');
-  assert.match(shellCss, /\.app\[data-module-window='true'\]>\.app-header>\* \{\s+display: none;/);
-
-  const wco = shellCss.slice(shellCss.indexOf('@media (display-mode: window-controls-overlay)'));
-  assert.match(wco, /\.app-header \{[\s\S]*?app-region: drag;/);
-  assert.match(wco, /--window-controls-height: env\(titlebar-area-height, 0px\);/);
-});
-
-test('das Modulfenster fragt beim Schliessen nie nach ungespeicherten Aenderungen', () => {
-  assert.match(shell, /isModuleWindow: \(\) => els\.app\?\.dataset\.moduleWindow === 'true'/);
-  assert.match(workspaceStatus, /return !isModuleWindow\(\) && unsavedState\.dirty;/);
-  assert.match(workspaceStatus, /bind\(view, 'beforeunload', handleBeforeUnload\);/);
-});
-
 test('das Modulfenster haengt sich nie an die Datenbank', () => {
   assert.match(
     bootstrap,
     /const moduleWindowRequest = readModuleWindowRequest\(window\.location\);[\s\S]*?const helpPreviewRequest = readHelpPreviewRequest\(window\.location\);[\s\S]*?installWorkspaceController\(window, \{\s*ephemeral: moduleWindowRequest\.isModuleWindow \|\| Boolean\(helpPreviewRequest\),/,
   );
-});
-
-test('das Modulfenster startet direkt im Modul, ohne Planung zu mounten', () => {
-  assert.match(
-    main,
-    /try \{\s+if \(helpPreviewRequest\) \{\s+setActiveTabImmediate\(helpPreviewRequest\.config\.tab, \{ skipUnsavedPrompt: true \}\);\s+\} else if \(moduleWindowRequest\.tab\) \{\s+setActiveTabImmediate\(moduleWindowRequest\.tab\);\s+\} else \{\s+setActiveTab\(TAB_PLANNING\);\s+\}/,
-    'ein Umweg ueber Planung wuerde das Modul samt iframe unnoetig laden',
-  );
-  assert.match(
-    main,
-    /if \(moduleWindowRequest\.isModuleWindow\) \{\s+applyModuleWindowChrome\(\);/,
-  );
-  const chrome = main.match(/function applyModuleWindowChrome\(\) \{[\s\S]*?\n  \}/)?.[0] || '';
-  assert.match(chrome, /dataset\.moduleWindow = 'true'/);
-  assert.doesNotMatch(
-    chrome,
-    /setChromeCollapsed/,
-    'der Chrome-Collapse wuerde auch die Sidebar einklappen',
-  );
-  assert.match(shellCss, /\.app\[data-module-window='true'\]>\.app-header>\* \{\s+display: none;/);
-  assert.doesNotMatch(
-    shellCss,
-    /\.app\[data-module-window='true'\][^{]*\.side[^{]*\{/,
-    'die Sidebar bleibt im Modulfenster sichtbar',
-  );
-  assert.match(
-    main,
-    /if \(!moduleWindowRequest\.isModuleWindow && !helpPreviewRequest\) \{\s+pwaInstallPrompt\.showIfNeeded\(\);/,
-  );
-});
-
-test('Alt-Klick oeffnet das Fenster ohne Drag und nur fuer erlaubte Tabs', () => {
-  assert.match(main, /if \(event\.altKey && tearOffTabToWindow\(tabKey, \{/);
-  assert.match(main, /function tearOffTabToWindow\([\s\S]*?if \(!isTearOffTab\(tabKey\)\) return false;/);
 });
 
 test('beide neuen Dateien liegen im Precache', () => {

@@ -90,24 +90,24 @@ test('missing, invalid and conflicting OCR classes stay unassigned and class-onl
 });
 
 test('misread class letters are recovered and digits never end up in a name', () => {
-  for (const line of ['Müller  Tim  90', 'Müller, Tim 9o', 'Müller  Tim  9c.', 'Müller  Tim  9c)', 'Müller Tim 9©']) {
-    assert.deepEqual(importableOcrNames(parseOcrNames(line)), [{ lastName: 'Müller', firstName: 'Tim', classFlair: 'c' }], line);
+  for (const line of ['Müster  Demob  90', 'Müster, Demob 9o', 'Müster  Demob  9c.', 'Müster  Demob  9c)', 'Müster Demob 9©']) {
+    assert.deepEqual(importableOcrNames(parseOcrNames(line)), [{ lastName: 'Müster', firstName: 'Demob', classFlair: 'c' }], line);
   }
-  assert.deepEqual(importableOcrNames(parseOcrNames('Bauer Max 9a\n90 Müller Tim\nLang Lea 9b')), [
+  assert.deepEqual(importableOcrNames(parseOcrNames('Bauer Max 9a\n90 Müster Demob\nLang Lea 9b')), [
     { lastName: 'Bauer', firstName: 'Max', classFlair: 'a' },
-    { lastName: 'Müller', firstName: 'Tim', classFlair: 'c' },
+    { lastName: 'Müster', firstName: 'Demob', classFlair: 'c' },
     { lastName: 'Lang', firstName: 'Lea', classFlair: 'b' },
   ]);
-  assert.deepEqual(importableOcrNames(parseOcrNames('Bauer Max 1a\nMüller Tim 10')), [
+  assert.deepEqual(importableOcrNames(parseOcrNames('Bauer Max 1a\nMüster Demob 10')), [
     { lastName: 'Bauer', firstName: 'Max', classFlair: 'a' },
-    { lastName: 'Müller', firstName: 'Tim', classFlair: 'c' },
+    { lastName: 'Müster', firstName: 'Demob', classFlair: 'c' },
   ]);
-  for (const line of ['Müller  Tim  10', 'Müller  Tim  9x', 'Müller Tim 20 9a', '20 Müller Tim']) {
+  for (const line of ['Müster  Demob  10', 'Müster  Demob  9x', 'Müster Demob 20 9a', '20 Müster Demob']) {
     const expected = line.includes('9a') ? 'a' : '';
-    assert.deepEqual(importableOcrNames(parseOcrNames(line)), [{ lastName: 'Müller', firstName: 'Tim', classFlair: expected }], line);
+    assert.deepEqual(importableOcrNames(parseOcrNames(line)), [{ lastName: 'Müster', firstName: 'Demob', classFlair: expected }], line);
   }
-  assert.deepEqual(importableOcrNames(parseOcrNames('20 Müller Tim 9a\n21 Bauer Max 9b')), [
-    { lastName: 'Müller', firstName: 'Tim', classFlair: 'a' },
+  assert.deepEqual(importableOcrNames(parseOcrNames('20 Müster Demob 9a\n21 Bauer Max 9b')), [
+    { lastName: 'Müster', firstName: 'Demob', classFlair: 'a' },
     { lastName: 'Bauer', firstName: 'Max', classFlair: 'b' },
   ]);
 });
@@ -206,11 +206,11 @@ test('the shared course/OCR append preserves existing records and metadata and s
 });
 
 test('re-importing known names only fills in missing classes and keeps every existing record intact', () => {
-  const withoutClass = { id: 4, lastName: 'Müller', firstName: 'Tim', rufname: 'Timmy', performanceFlair: 'A', classFlair: '', portrait: { existing: true } };
+  const withoutClass = { id: 4, lastName: 'Müster', firstName: 'Demob', rufname: 'Demotest', performanceFlair: 'A', classFlair: '', portrait: { existing: true } };
   const withClass = { id: 5, lastName: 'Bauer', firstName: 'Max', performanceFlair: '', classFlair: 'a', portrait: null };
   const app = { courseDialogDraft: { students: [withoutClass, withClass] } };
   const result = append.call(app, [
-    { lastName: 'Müller', firstName: 'Tim', classFlair: 'c' },
+    { lastName: 'Müster', firstName: 'Demob', classFlair: 'c' },
     { lastName: 'Bauer', firstName: 'Max', classFlair: 'b' },
     { lastName: 'Lang', firstName: 'Lea', classFlair: 'h' },
   ], (value) => String(value || '').trim().replace(/\s+/g, ' '), buildStudentNameMatchKey, (value) => value || null, (a, b) => a.lastName.localeCompare(b.lastName), normalizeGradeClassFlair);
@@ -249,7 +249,7 @@ test('TSV words are grouped into lines in reading order and non-word rows are ig
 test('a class column in a printed table is recognized even where single cells were misread', () => {
   assert.deepEqual(layoutRows([
     [[10, 80, 'Nachname'], [200, 70, 'Vorname'], [400, 60, 'Klasse']],
-    [[10, 70, 'Müller'], [200, 40, 'Tim'], [405, 30, '9a']],
+    [[10, 70, 'Müster'], [200, 40, 'Demob'], [405, 30, '9a']],
     [[10, 60, 'Bauer'], [200, 40, 'Max'], [404, 30, 'sa']],
     [[10, 40, 'van'], [55, 35, 'der'], [95, 50, 'Meer'], [200, 50, 'Anna'], [255, 60, 'Maria'], [406, 28, '9b']],
     [[10, 60, 'Lang'], [200, 40, 'Lea'], [403, 32, '9x']],
@@ -257,7 +257,7 @@ test('a class column in a printed table is recognized even where single cells we
     [[10, 60, 'Kern'], [200, 40, 'Ida'], [405, 30, '90']],
   ]), [
     { lastName: 'Nachname', firstName: 'Vorname', classFlair: '', notes: [] },
-    { lastName: 'Müller', firstName: 'Tim', classFlair: 'a', notes: [] },
+    { lastName: 'Müster', firstName: 'Demob', classFlair: 'a', notes: [] },
     { lastName: 'Bauer', firstName: 'Max', classFlair: 'a', notes: ['Angepasst: „sa“ → „a“'] },
     { lastName: 'van der Meer', firstName: 'Anna Maria', classFlair: 'b', notes: [] },
     { lastName: 'Lang', firstName: 'Lea', classFlair: '', notes: ['Angepasst: „9x“ → keine Klasse'] },
@@ -268,11 +268,11 @@ test('a class column in a printed table is recognized even where single cells we
 
 test('the class column may stand before or between the name columns', () => {
   assert.deepEqual(layoutRows([
-    [[10, 30, '7a'], [100, 70, 'Müller'], [300, 40, 'Tim']],
+    [[10, 30, '7a'], [100, 70, 'Müster'], [300, 40, 'Demob']],
     [[12, 28, 'Ta'], [100, 60, 'Bauer'], [300, 40, 'Max']],
     [[11, 30, '7b'], [100, 60, 'Lang'], [300, 40, 'Lea']],
   ]), [
-    { lastName: 'Müller', firstName: 'Tim', classFlair: 'a', notes: [] },
+    { lastName: 'Müster', firstName: 'Demob', classFlair: 'a', notes: [] },
     { lastName: 'Bauer', firstName: 'Max', classFlair: 'a', notes: ['Angepasst: „Ta“ → „a“'] },
     { lastName: 'Lang', firstName: 'Lea', classFlair: 'b', notes: [] },
   ]);
@@ -289,11 +289,11 @@ test('the class column may stand before or between the name columns', () => {
 
 test('without a recognizable class column the layout falls back to the text rules', () => {
   const rows = [
-    [[10, 70, 'Müller'], [200, 40, 'Tim'], [400, 30, '9a']],
+    [[10, 70, 'Müster'], [200, 40, 'Demob'], [400, 30, '9a']],
     [[10, 60, 'Bauer'], [200, 40, 'Max'], [400, 30, '90']],
   ];
   assert.deepEqual(layoutRows([rows[0], [[10, 60, 'Bauer'], [200, 40, 'Max']]]), [
-    { lastName: 'Müller', firstName: 'Tim', classFlair: 'a', notes: [] },
+    { lastName: 'Müster', firstName: 'Demob', classFlair: 'a', notes: [] },
     { lastName: 'Bauer', firstName: 'Max', classFlair: '', notes: [] },
   ]);
   assert.deepEqual(layoutRows([[[10, 40, 'van'], [55, 35, 'der'], [95, 50, 'Meer'], [200, 40, 'Léa']]]), [
@@ -304,31 +304,31 @@ test('without a recognizable class column the layout falls back to the text rule
 
 test('text-based parsing explains every change it makes to the recognized names', () => {
   const notes = (text) => parseOcrNames(text).map((row) => row.notes);
-  assert.deepEqual(notes('Müller  Tim  9a\n1. Bauer, Max'), [[], []]);
-  assert.deepEqual(notes('Müller  Tim  90'), [['Angepasst: „90“ → „c“']]);
-  assert.deepEqual(notes('Müller  Tim  9o'), [['Angepasst: „9o“ → „c“']]);
-  assert.deepEqual(notes('Müller  Tim  7h'), [['Angepasst: „7h“ → keine Klasse']]);
-  assert.deepEqual(notes('7a  Müller  Tim  11b'), [['Angepasst: „7a“, „11b“ → keine Klasse (mehrere erkannt)']]);
-  assert.deepEqual(notes('Müller  Tim  20'), [['Angepasst: „20“ → „c“']]);
-  assert.deepEqual(notes('Müller  Tim  123'), [['Angepasst: „123“ entfernt']]);
+  assert.deepEqual(notes('Müster  Demob  9a\n1. Bauer, Max'), [[], []]);
+  assert.deepEqual(notes('Müster  Demob  90'), [['Angepasst: „90“ → „c“']]);
+  assert.deepEqual(notes('Müster  Demob  9o'), [['Angepasst: „9o“ → „c“']]);
+  assert.deepEqual(notes('Müster  Demob  7h'), [['Angepasst: „7h“ → keine Klasse']]);
+  assert.deepEqual(notes('7a  Müster  Demob  11b'), [['Angepasst: „7a“, „11b“ → keine Klasse (mehrere erkannt)']]);
+  assert.deepEqual(notes('Müster  Demob  20'), [['Angepasst: „20“ → „c“']]);
+  assert.deepEqual(notes('Müster  Demob  123'), [['Angepasst: „123“ entfernt']]);
 });
 
 test('one clearly read class anchors the column when other rows have short words right below it', () => {
   assert.deepEqual(layoutRows([
-    [[10, 70, 'Müller'], [200, 40, 'Tim'], [404, 30, 'sa']],
+    [[10, 70, 'Müster'], [200, 40, 'Demob'], [404, 30, 'sa']],
     [[10, 60, 'Bauer'], [200, 40, 'Max'], [405, 30, '9a']],
     [[10, 60, 'Lang'], [200, 40, 'Lea'], [403, 32, 'Se']],
   ]), [
-    { lastName: 'Müller', firstName: 'Tim', classFlair: 'a', notes: ['Angepasst: „sa“ → „a“'] },
+    { lastName: 'Müster', firstName: 'Demob', classFlair: 'a', notes: ['Angepasst: „sa“ → „a“'] },
     { lastName: 'Bauer', firstName: 'Max', classFlair: 'a', notes: [] },
     { lastName: 'Lang', firstName: 'Lea', classFlair: 'e', notes: ['Angepasst: „Se“ → „e“'] },
   ]);
   assert.deepEqual(layoutRows([
-    [[10, 70, 'Müller'], [200, 40, 'Tim'], [404, 30, '9a']],
+    [[10, 70, 'Müster'], [200, 40, 'Demob'], [404, 30, '9a']],
     [[10, 60, 'Bauer'], [200, 40, 'Max']],
     [[10, 60, 'Lang'], [200, 90, 'Leonie']],
   ]), [
-    { lastName: 'Müller', firstName: 'Tim', classFlair: 'a', notes: [] },
+    { lastName: 'Müster', firstName: 'Demob', classFlair: 'a', notes: [] },
     { lastName: 'Bauer', firstName: 'Max', classFlair: '', notes: [] },
     { lastName: 'Lang', firstName: 'Leonie', classFlair: '', notes: [] },
   ]);
@@ -348,52 +348,52 @@ test('uncertain symbols stay visible in the name and are flagged instead of bein
 });
 
 test('Vietnamese names pass unflagged while German names with a misread tilde get a suggestion', () => {
-  const rows = parseOcrNames('Lê  Anna\nNguyễn  Minh\nTrần  Bảo\nVũ  Lan\nPhạm  Thị Hồng\nMũller  Tim\nSchrõder  Jörg\nWeiß  Gaẽlle');
+  const rows = parseOcrNames('Fê  Demoa\nNguyễm  Democ\nTrầm  Bảotest\nVũ  Lan\nPhạm  Thị Hồng\nMũster  Demob\nPrõber  Dömtest\nWeiß  Gaẽlle');
   assert.deepEqual(rows.map((row) => row.notes), [
     [], [], [], [], [],
-    ['„Mũller“ – Akzent prüfen (evtl. „Müller“)'],
-    ['„Schrõder“ – Akzent prüfen (evtl. „Schröder“)'],
+    ['„Mũster“ – Akzent prüfen (evtl. „Müster“)'],
+    ['„Prõber“ – Akzent prüfen (evtl. „Pröber“)'],
     ['„Gaẽlle“ – Akzent prüfen (evtl. „Gaëlle“)'],
   ]);
   assert.deepEqual(importableOcrNames(rows).slice(0, 2), [
-    { lastName: 'Lê', firstName: 'Anna', classFlair: '' },
-    { lastName: 'Nguyễn', firstName: 'Minh', classFlair: '' },
+    { lastName: 'Fê', firstName: 'Demoa', classFlair: '' },
+    { lastName: 'Nguyễm', firstName: 'Democ', classFlair: '' },
   ]);
-  assert.equal(rows[5].lastName, 'Mũller');
+  assert.equal(rows[5].lastName, 'Mũster');
 });
 
 test('a single word in capitals inside a normally written list is flagged as a possibly lost accent', () => {
-  const rows = parseOcrNames('LE  Anna\nMüller  Tim\nNguyễn  Minh\nTrần  Bảo');
+  const rows = parseOcrNames('FE  Demoa\nMüster  Demob\nNguyễm  Democ\nTrầm  Bảotest');
   assert.deepEqual(rows.map((row) => row.notes), [
-    ['„LE“ in Großbuchstaben erkannt – evtl. Akzent verloren, bitte prüfen'], [], [], [],
+    ['„FE“ in Großbuchstaben erkannt – evtl. Akzent verloren, bitte prüfen'], [], [], [],
   ]);
-  assert.equal(rows[0].lastName, 'LE');
-  assert.deepEqual(parseOcrNames('MÜLLER  Tim\nBAUER  Max\nLE  Anna').map((row) => row.notes), [[], [], []]);
+  assert.equal(rows[0].lastName, 'FE');
+  assert.deepEqual(parseOcrNames('MÜSTER  Demob\nBAUER  Max\nFE  Demoa').map((row) => row.notes), [[], [], []]);
   assert.deepEqual(parseOcrNames('Müller  T. J.\nBauer  Max').map((row) => row.notes), [[], []]);
   assert.deepEqual(layoutRows([
-    [[10, 40, 'LE'], [200, 50, 'Anna'], [405, 30, '9a']],
-    [[10, 70, 'Müller'], [200, 40, 'Tim'], [404, 30, '9b']],
-  ]).map((row) => row.notes), [['„LE“ in Großbuchstaben erkannt – evtl. Akzent verloren, bitte prüfen'], []]);
+    [[10, 40, 'FE'], [200, 50, 'Demoa'], [405, 30, '9a']],
+    [[10, 70, 'Müster'], [200, 40, 'Demob'], [404, 30, '9b']],
+  ]).map((row) => row.notes), [['„FE“ in Großbuchstaben erkannt – evtl. Akzent verloren, bitte prüfen'], []]);
 });
 
 test('notes are attached to the field they concern so the dialog can mark that input', () => {
   const empty = { lastName: [], firstName: [], classFlair: [] };
-  const [lastFirst] = parseOcrNames('Mũller  Tim  sa', 'last-first');
+  const [lastFirst] = parseOcrNames('Mũster  Demob  sa', 'last-first');
   assert.deepEqual(lastFirst.fieldNotes, {
     ...empty,
-    lastName: ['„Mũller“ – Akzent prüfen (evtl. „Müller“)'],
+    lastName: ['„Mũster“ – Akzent prüfen (evtl. „Müster“)'],
   });
-  const [firstLast] = parseOcrNames('Tim  Mũller', 'first-last');
-  assert.deepEqual(firstLast.fieldNotes, { ...empty, lastName: ['„Mũller“ – Akzent prüfen (evtl. „Müller“)'] });
-  const [withClass] = parseOcrNames('Müller  Tim  90\nBauer  Max  9c');
+  const [firstLast] = parseOcrNames('Demob  Mũster', 'first-last');
+  assert.deepEqual(firstLast.fieldNotes, { ...empty, lastName: ['„Mũster“ – Akzent prüfen (evtl. „Müster“)'] });
+  const [withClass] = parseOcrNames('Müster  Demob  90\nBauer  Max  9c');
   assert.deepEqual(withClass.fieldNotes, { ...empty, classFlair: ['Angepasst: „90“ → „c“'] });
-  const [removed] = parseOcrNames('Müller  Tim 123');
+  const [removed] = parseOcrNames('Müster  Demob 123');
   assert.deepEqual(removed.fieldNotes, { ...empty, firstName: ['Angepasst: „123“ entfernt'] });
-  const [uppercase] = parseOcrNames('Anna  LE\nTim  Müller\nMinh  Nguyễn\nBảo  Trần', 'first-last');
-  assert.deepEqual(uppercase.fieldNotes, { ...empty, lastName: ['„LE“ in Großbuchstaben erkannt – evtl. Akzent verloren, bitte prüfen'] });
+  const [uppercase] = parseOcrNames('Demoa  FE\nDemob  Müster\nDemoc  Nguyễm\nBảotest  Trầm', 'first-last');
+  assert.deepEqual(uppercase.fieldNotes, { ...empty, lastName: ['„FE“ in Großbuchstaben erkannt – evtl. Akzent verloren, bitte prüfen'] });
   const [table] = parseOcrLayout(ocrLinesFromTsv(tsvTable([
     [[10, 60, 'Bauer'], [200, 40, 'Max'], [404, 30, 'sa']],
-    [[10, 70, 'Müller'], [200, 40, 'Tim'], [405, 30, '9a']],
+    [[10, 70, 'Müster'], [200, 40, 'Demob'], [405, 30, '9a']],
   ])));
   assert.deepEqual(table.fieldNotes, { ...empty, classFlair: ['Angepasst: „sa“ → „a“'] });
   for (const row of [lastFirst, firstLast, withClass, removed, uppercase, table]) {

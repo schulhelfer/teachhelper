@@ -85,6 +85,7 @@ test('planning starts and edits courses and slots through the current sidebar an
     await app.openSlotDialogForEdit(app.store.getSlot(slot.id), '2026-09-21');
     check(app.refs.slotDialogStart.hidden && app.refs.slotDialogStartText.textContent, 'Partial series shows the fixed start date');
     app.refs.slotDialogDay.value = '2';
+    check(!app.refs.slotDialogStart.required && app.refs.slotDialogForm.checkValidity(), 'Fixed start date does not block the partial edit');
     app.refs.slotDialogForm.requestSubmit();
     await waitFor(() => !app.refs.slotDialog.open, 'partial series edited');
     const series = app.store.listSlotsForYear(year.id).filter(item => item.courseId === course.id);

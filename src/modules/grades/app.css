@@ -1187,9 +1187,7 @@
           line-height: 1;
         }
 
-        .learner-search-sidebar-action { margin-top: 0.5rem; }
-        .learner-search-nav-btn { font-size: 1.45rem; font-weight: 700; }
-        .sidebar-grade-print-btn.learner-search-nav-btn { width: auto; min-width: 36px; padding: 0 0.42rem; }
+        .learner-search-sidebar-action { margin-top: 0.7rem; }
         .course-dialog-student-row.is-learner-search-highlight { border-radius: 9px; outline: 3px solid rgba(96, 165, 250, 0.75); outline-offset: 3px; background: rgba(96, 165, 250, 0.13); animation: learner-search-highlight 1.6s ease-out 1; }
         @keyframes learner-search-highlight { 0% { background: rgba(96, 165, 250, 0.43); } 100% { background: rgba(96, 165, 250, 0.13); } }
 
@@ -1277,7 +1275,6 @@
           display: none;
         }
 
-        .sidebar-grade-privacy-toggle,
         .sidebar-grade-print-btn,
         .sidebar-grade-expectation-btn,
         .sidebar-grade-simulation-btn,
@@ -1319,34 +1316,6 @@
           padding: 0.44rem;
         }
 
-        .sidebar-grade-privacy-toggle {
-          min-height: 40px;
-          padding: 0.44rem;
-          background: var(--surface-control-glass);
-        }
-
-        .sidebar-grade-privacy-toggle.is-inactive {
-          color: var(--text-secondary-contrast);
-        }
-
-        .sidebar-grade-privacy-toggle.is-active {
-          background:
-            linear-gradient(180deg, rgba(37, 99, 235, 0.62), rgba(29, 78, 216, 0.5)),
-            rgba(30, 64, 175, 0.68);
-          border-color: rgba(191, 219, 254, 0.9);
-          color: #ffffff;
-          box-shadow:
-            inset 0 0 0 1px rgba(255, 255, 255, 0.12),
-            0 0 0 2px rgba(96, 165, 250, 0.2);
-        }
-
-        .sidebar-grade-privacy-toggle.is-active {
-          background: var(--surface-control-glass);
-          box-shadow: none;
-        }
-
-        .sidebar-grade-privacy-toggle:not(:disabled):hover,
-        .sidebar-grade-privacy-toggle:not(:disabled):focus-visible,
         .sidebar-grade-print-btn:not(:disabled):hover,
         .sidebar-grade-print-btn:not(:disabled):focus-visible,
         .sidebar-archive-btn:not(:disabled):hover,
@@ -1360,19 +1329,6 @@
           color: #ffffff;
         }
 
-        .sidebar-grade-privacy-toggle.is-active:not(:disabled):hover,
-        .sidebar-grade-privacy-toggle.is-active:not(:disabled):focus-visible {
-          background:
-            linear-gradient(180deg, rgba(59, 130, 246, 0.72), rgba(37, 99, 235, 0.58)),
-            rgba(30, 64, 175, 0.78);
-        }
-
-        .sidebar-grade-privacy-toggle.is-active:not(:disabled):hover,
-        .sidebar-grade-privacy-toggle.is-active:not(:disabled):focus-visible {
-          background: rgba(60, 72, 92, 0.98);
-        }
-
-        .sidebar-grade-privacy-toggle:disabled,
         .sidebar-grade-print-btn:disabled,
         .sidebar-archive-btn:disabled,
         .sidebar-grade-expectation-btn:disabled,
@@ -1391,38 +1347,6 @@
           font-size: 1.34rem;
         }
 
-        .sidebar-grade-privacy-switch {
-          position: relative;
-          flex: 0 0 44px;
-          width: 44px;
-          height: 22px;
-          border-radius: 999px;
-          background: var(--surface-overlay-muted);
-          border: 1px solid var(--border-control);
-          box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.34);
-        }
-
-        .sidebar-grade-privacy-thumb {
-          position: absolute;
-          top: 2px;
-          left: 2px;
-          width: 16px;
-          height: 16px;
-          border-radius: 50%;
-          background: rgba(248, 250, 252, 0.96);
-          box-shadow: 0 1px 4px rgba(0, 0, 0, 0.42);
-          transition: transform 0.16s ease, background 0.16s ease;
-        }
-
-        .sidebar-grade-privacy-toggle.is-active .sidebar-grade-privacy-switch {
-          background: rgba(37, 99, 235, 0.72);
-          border-color: rgba(191, 219, 254, 0.78);
-        }
-
-        .sidebar-grade-privacy-toggle.is-active .sidebar-grade-privacy-thumb {
-          transform: translateX(22px);
-        }
-
         .sidebar-grade-class-sort-control:not([hidden]) {
           display: flex;
           align-items: center;
@@ -1431,13 +1355,6 @@
           color: var(--text-secondary-contrast);
           font-size: 0.78rem;
           cursor: pointer;
-        }
-
-        .sidebar-grade-class-sort-control input {
-          width: 1rem;
-          min-height: 1rem;
-          margin: 0;
-          accent-color: #16a34a;
         }
 
         .sidebar-grade-segment-control {
@@ -1640,41 +1557,6 @@
           font-size: 0.58rem;
           font-weight: 700;
           line-height: 1;
-        }
-
-        .sidebar-grade-privacy-toggle {
-          width: auto;
-          min-width: 0;
-          min-height: 0;
-          display: inline-flex;
-          border: 0;
-          border-radius: 999px;
-          padding: 0;
-          background: transparent;
-          color: inherit;
-          box-shadow: none;
-          appearance: none;
-          -webkit-appearance: none;
-          line-height: 1;
-        }
-
-        .sidebar-grade-privacy-toggle.is-active {
-          background: transparent;
-          border-color: transparent;
-          color: inherit;
-          box-shadow: none;
-        }
-
-        .sidebar-grade-privacy-toggle:hover,
-        .sidebar-grade-privacy-toggle:focus-visible,
-        .sidebar-grade-privacy-toggle.is-active:not(:disabled):hover,
-        .sidebar-grade-privacy-toggle.is-active:not(:disabled):focus-visible {
-          background: transparent;
-          border-color: transparent;
-          color: inherit;
-          box-shadow: none;
-          filter: none;
-          transform: none;
         }
 
         .sidebar-grade-print-btn {
@@ -8531,6 +8413,32 @@
 
         .expectation-horizon-status.is-success {
           color: #86efac;
+        }
+
+        .grade-be2-import-attendance {
+          min-width: 0;
+          margin: 0;
+          padding: 0.3rem 0.55rem;
+          border: 1px solid var(--border-subtle);
+          border-radius: 0.6rem;
+        }
+
+        .grade-be2-import-selection-actions {
+          margin-bottom: 0.4rem;
+        }
+
+        .grade-be2-import-participants {
+          max-height: min(15rem, 38vh);
+          overflow-y: auto;
+        }
+
+        .grade-be2-import-participant {
+          grid-template-columns: auto minmax(0, 1fr) auto;
+          align-items: center;
+          gap: 0.5rem;
+          padding: 0.3rem 0.15rem;
+          color: var(--text);
+          overflow-wrap: anywhere;
         }
 
         .expectation-horizon-print-help {

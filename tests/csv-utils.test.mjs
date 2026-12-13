@@ -52,6 +52,12 @@ test('parseCSV preserves embedded delimiters and line breaks in quoted cells', (
   ]);
 });
 
+test('parseCSV preserves a final quoted empty record in strict mode', () => {
+  const { rows } = parseCSV('3e.4\n0\n""', { strictQuotes: true });
+
+  assert.deepEqual(rows, [['3e.4'], ['0'], ['']]);
+});
+
 test('parseCSV enforces the existing row limit and message', () => {
   const text = Array.from({ length: FILE_LIMITS.CSV_MAX_ROWS + 1 }, () => 'Wert').join('\n');
   assert.throws(

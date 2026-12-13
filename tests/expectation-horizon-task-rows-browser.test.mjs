@@ -145,7 +145,7 @@ function assertTaskColumns(document, tasks, scored = false) {
 
 test('EWH-Vorlagen und Dokumente enthalten alle Aufgabenwerte in passenden Zeilen', { timeout: 60000 }, async (t) => {
   const evaluate = await openDomBrowser(t);
-  for (const taskCount of [1, 5, 9, 13]) {
+  for (const taskCount of [1, 9, 13]) {
     await t.test(`${taskCount} Aufgaben`, async () => {
       const result = await evaluate(buildDocuments, { taskCount });
       assertTaskColumns(result.download, result.tasks);

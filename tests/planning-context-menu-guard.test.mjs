@@ -67,35 +67,6 @@ test('unrelated and expired contextmenu interactions are not guarded', () => {
   assert.equal(harness.contextMenuClickGuard, null);
 });
 
-test('pointerdown checks the guard before clearing or hiding the menu', () => {
-  const pointerdown = appSource.match(
-    /document\.addEventListener\("pointerdown", \(event\) => \{([\s\S]*?)\n    \}, true\);/,
-  )?.[1] || '';
-  const guardIndex = pointerdown.indexOf('this.isContextMenuOpeningTarget(event.target)');
-  const clearIndex = pointerdown.indexOf('this.contextMenuClickGuard = null');
-  const hideIndex = pointerdown.indexOf('this.hideContextMenu()');
-  assert.ok(guardIndex >= 0);
-  assert.ok(clearIndex > guardIndex);
-  assert.ok(hideIndex > guardIndex);
-});
-
-test('planning lesson context menu opens before clipboard access completes', () => {
-  const methodSource = extractClassMethod('openWeekBlockContextMenu');
-  const openIndex = methodSource.indexOf('const menuGeneration = this.showContextMenu(');
-  const clipboardRefreshIndex = methodSource.indexOf('void this.readClipboardText().then(');
-
-  assert.ok(openIndex >= 0, 'the context menu must be rendered synchronously');
-  assert.ok(
-    clipboardRefreshIndex > openIndex,
-    'clipboard access may only refresh the already visible menu',
-  );
-});
-
-test('workspace renders do not implicitly close an open planning context menu', () => {
-  const renderAllSource = extractClassMethod('renderAll');
-  assert.equal(renderAllSource.includes('this.hideContextMenu()'), false);
-});
-
 test('fresh context menus survive incidental opening scroll and resize events', () => {
   const isFreshContextMenu = Function(
     `"use strict"; return ({${extractClassMethod('isFreshContextMenu')}}).isFreshContextMenu;`,

@@ -68,14 +68,14 @@ test('eigene Gruppen blockieren ganze Tage, und die gesamte Woche bestimmt die R
     exam(50, '07.12.2026', '13a', 'Gesperrter Tag', '15:00', '15:45'),
     exam(50, '08.12.2026', 'Jahrgang.10', 'Stufe 1'),
     exam(51, '14.12.2026', '9b'),
-    exam(51, '15.12.2026', '13e', 'Gesperrte Woche'),
+    exam(51, '15.12.2026', '13e', 'Stufe 3'),
     exam(51, '16.12.2026', 'Jahrgang.9'),
     exam(51, '17.12.2026', '9b'),
   ], '2026-11-25', '2026-12-15');
 
   assert.deepEqual(suggestions.map(({ teacher, ownExamCount }) => [teacher, ownExamCount]), [
     ['Früher', 0], ['Erster Gleichstand', 0], ['Zweiter Gleichstand', 0],
-    ['Stufe 1', 1], ['Stufe 2', 2],
+    ['Stufe 1', 1], ['Stufe 2', 2], ['Stufe 3', 3],
   ]);
 });
 
@@ -100,7 +100,7 @@ test('Suchgrenzen sind inklusive und ISO-Wochen bleiben über den Jahreswechsel 
   ]);
 });
 
-test('ein gemeinsamer CSV-Termin muss für jede Lerngruppe passen und zeigt den höchsten Wochenwert', () => {
+test('ein gemeinsamer CSV-Termin berücksichtigt die Tagessperren und den höchsten Wochenwert aller Lerngruppen', () => {
   const schedules = parseExamSchedule(csv([
     exam(7, '11.02.2031', '9b, Jahrgang.9'),
     exam(7, '12.02.2031', '11c'),
@@ -113,7 +113,7 @@ test('ein gemeinsamer CSV-Termin muss für jede Lerngruppe passen und zeigt den 
     exam(9, '24.02.2031', '11c'),
     exam(9, '25.02.2031', '11c'),
     exam(9, '26.02.2031', '11c'),
-    exam(9, '27.02.2031', '6a', 'Wochensperre'),
+    exam(9, '27.02.2031', '6a', 'Termin bei drei Klausuren'),
   ]));
   schedules.push({
     source: 'pdf', date: '2031-02-25', weekKey: '2031-9', groups: '11c', teacher: 'PDF-Termin',
@@ -126,6 +126,7 @@ test('ein gemeinsamer CSV-Termin muss für jede Lerngruppe passen und zeigt den 
   });
   assert.deepEqual(suggestions.map(({ teacher, ownExamCount }) => [teacher, ownExamCount]), [
     ['Termin bei je einer Klausur', 1], ['PDF-Termin', null], ['Termin bei höchstens zwei Klausuren', 2],
+    ['Termin bei drei Klausuren', 3],
   ]);
 });
 
@@ -159,6 +160,12 @@ test('Freistunden treffen wöchentlich bei zeitlicher Überschneidung mit dersel
 
 test('Wochenstufen und Tagessperren gelten auch bei einem Freistundentreffer', () => {
   const suggestions = search([
+    exam(47, '16.11.2026', '9b'),
+    exam(47, '16.11.2026', '9b', 'Zweite eigene Arbeit'),
+    exam(47, '17.11.2026', '5a', 'Woche mit vier Arbeiten'),
+    exam(47, '18.11.2026', '5a', 'Treffer in Woche mit vier Arbeiten'),
+    exam(47, '20.11.2026', '9b'),
+    exam(47, '20.11.2026', '9b', 'Vierte eigene Arbeit'),
     exam(48, '23.11.2026', '9b'),
     exam(48, '24.11.2026', 'Jahrgang.9'),
     exam(48, '25.11.2026', '5a', 'Treffer in Woche mit zwei Arbeiten'),
@@ -167,13 +174,15 @@ test('Wochenstufen und Tagessperren gelten auch bei einem Freistundentreffer', (
     exam(49, '02.12.2026', '5a', 'Treffer in ruhigerer Woche'),
     exam(50, '09.12.2026', '9b'),
     exam(50, '09.12.2026', '5a', 'Treffer an gesperrtem Tag'),
-  ], '2026-11-23', '2026-12-09', {
+  ], '2026-11-16', '2026-12-09', {
     freePeriods: [{ weekday: 3, lesson: 2 }],
     lessonTimes: [{ lesson: 2, start: '08:45', end: '09:30' }],
   });
 
-  assert.deepEqual(suggestions.map(({ teacher }) => teacher), [
-    'Treffer in ruhigerer Woche', 'Ruhigere Woche', 'Treffer in Woche mit zwei Arbeiten', 'Woche mit zwei Arbeiten',
+  assert.deepEqual(suggestions.map(({ teacher, ownExamCount }) => [teacher, ownExamCount]), [
+    ['Treffer in ruhigerer Woche', 0], ['Ruhigere Woche', 0],
+    ['Treffer in Woche mit zwei Arbeiten', 2], ['Woche mit zwei Arbeiten', 2],
+    ['Treffer in Woche mit vier Arbeiten', 4], ['Woche mit vier Arbeiten', 4],
   ]);
 });
 
@@ -232,7 +241,7 @@ test('PDF-Klausuren zählen als fremd und verwenden nur volle Einheiten im vorha
   assert.deepEqual(rankExamSuggestions(exams, { ...options, lessonTimes: shortGrid }), []);
 });
 
-test('kurze und ganztägige eigene Arbeiten zählen für Tages- und Wochensperren', () => {
+test('kurze und ganztägige eigene Arbeiten zählen für Tagessperren und Wochenwerte', () => {
   const suggestions = search([
     exam(48, '23.11.2026', '9b', 'Eigene kurze Arbeit', '08:00', '08:15'),
     exam(48, '23.11.2026', '5a', 'Gesperrt wegen kurzer Arbeit', '09:00', '10:30'),

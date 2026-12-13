@@ -1,5 +1,20 @@
 export const GRADE_DEFICIT_THRESHOLD_DEFAULT = 4;
 
+export function parseGradeBeValue(raw) {
+  const text = String(raw ?? "").trim().replace(".", ",");
+  if (!text) {
+    return { valid: true, value: null };
+  }
+  if (!/^\d+(?:,\d)?$/.test(text)) {
+    return { valid: false, value: null };
+  }
+  const value = Number(text.replace(",", "."));
+  if (!Number.isFinite(value) || value < 0 || Math.abs(value * 2 - Math.round(value * 2)) > 0.0000001) {
+    return { valid: false, value: null };
+  }
+  return { valid: true, value: Math.round(value * 2) / 2 };
+}
+
 export function parseGradeValue(raw, maxValue = Number.POSITIVE_INFINITY) {
   const text = String(raw ?? "").trim();
   if (!text) {

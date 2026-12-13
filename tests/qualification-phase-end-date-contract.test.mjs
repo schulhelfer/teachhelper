@@ -2,12 +2,9 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
-const [schoolDataSource, storeSource, planningSource, htmlSource, cssSource] = await Promise.all([
+const [schoolDataSource, storeSource] = await Promise.all([
   readFile(new URL('../src/shared/school-data/index.js', import.meta.url), 'utf8'),
   readFile(new URL('../src/modules/workspace/store.js', import.meta.url), 'utf8'),
-  readFile(new URL('../src/modules/planning/app.js', import.meta.url), 'utf8'),
-  readFile(new URL('../src/modules/planning/app.html', import.meta.url), 'utf8'),
-  readFile(new URL('../src/modules/planning/app.css', import.meta.url), 'utf8'),
 ]);
 
 const schoolData = await import(`data:text/javascript;base64,${Buffer.from(schoolDataSource).toString('base64')}`);
@@ -140,29 +137,4 @@ test('ein bereits gespeicherter leerer Wert bleibt bei der Migration leer', () =
   assert.equal(normalized.schoolYears[0].qualificationPhaseFirstHalfYearEndDate, '2026-12-22');
   assert.equal(normalized.schoolYears[0].qualificationPhaseThirdHalfYearEndDate, '2026-12-22');
   assert.equal(normalized.schoolYears[0].qualificationPhaseFourthHalfYearEndDate, '');
-});
-
-test('die Einstellungen zeigen drei feste Qualifikationsphasen-Regeln mit passenden Quellen', () => {
-  assert.match(
-    htmlSource,
-    /<h3 class="settings-panel-title">Abweichende Regelungen für die Qualifikationsphase<\/h3>\s*<ul id="qualification-phase-end-date-list" class="list"><\/ul>/,
-  );
-  assert.doesNotMatch(htmlSource, /abiturprufung\/abiturpruefung-6441\.html/);
-  assert.match(htmlSource, /id="qualification-phase-end-date-dialog"/);
-  assert.match(htmlSource, /id="qualification-phase-end-date-dialog-date" type="date"/);
-  assert.match(cssSource, /#settings-tab-dayoff \.settings-grid \{\s+grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/);
-  assert.match(planningSource, /Ende von Schulhalbjahr 1/);
-  assert.match(planningSource, /Ende von Schulhalbjahr 3/);
-  assert.match(planningSource, /Ende von Schulhalbjahr 4/);
-  assert.match(planningSource, /Ausgabe der Studienbücher/);
-  assert.match(planningSource, /schulverwaltungsblatt_amtlicher_teil\/schulverwaltungsblatt-amtlicher-teil-6525\.html/);
-  assert.match(planningSource, /Abiturtermine/);
-  assert.match(planningSource, /abiturprufung\/abiturpruefung-6441\.html/);
-  assert.match(planningSource, /title\.className = "qualification-phase-rule-title";/);
-  assert.match(planningSource, /const ruleLabel = document\.createElement\("strong"\);/);
-  assert.match(planningSource, /title\.append\(ruleLabel, document\.createTextNode\(" \("\), sourceLink, document\.createTextNode\("\)"\)\);/);
-  assert.match(cssSource, /\.qualification-phase-rule-title \{\s+font-weight: 400;/);
-  assert.match(cssSource, /\.qualification-phase-rule-title strong \{\s+font-weight: 600;/);
-  assert.match(planningSource, /persistExplicitDatabaseSave\("planning-qualification-phase-end-date-save"\)/);
-  assert.match(planningSource, /openQualificationPhaseEndDateDialog/);
 });

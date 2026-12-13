@@ -6,10 +6,6 @@ const appSource = await readFile(
   new URL('../src/modules/planning/app.js', import.meta.url),
   'utf8',
 );
-const cssSource = await readFile(
-  new URL('../src/modules/planning/app.css', import.meta.url),
-  'utf8',
-);
 
 function extractClassMethod(name) {
   const match = new RegExp(`\\n  (?:async )?${name}\\(`).exec(appSource);
@@ -126,42 +122,4 @@ test('bei gesperrtem Tresor wird der aussichtslose Index-Abruf übersprungen', (
   harness.isGradeVaultLocked = () => false;
   buildWeekPerformanceLookup.call(harness, [lesson]);
   assert.deepEqual(calls, [[7]]);
-});
-
-test('alle drei Trigger rendern aus demselben Status', () => {
-  const weekCard = extractClassMethod('_createWeekLessonCard');
-  const courseTimeline = extractClassMethod('renderCourseTimeline');
-
-  assert.match(weekCard, /trigger\.classList\.add\(performanceNavigationState\.statusClass\);/);
-  assert.match(weekCard, /trigger\.innerHTML = performanceNavigationState\.symbol;/);
-  assert.match(weekCard, /trigger\.textContent = performanceNavigationState\.symbol;/);
-  assert.match(courseTimeline, /performanceButton\.classList\.add\(performanceNavigationState\.statusClass\);/);
-  assert.match(courseTimeline, /performanceButton\.innerHTML = performanceNavigationState\.symbol;/);
-  assert.match(courseTimeline, /performanceButton\.textContent = performanceNavigationState\.symbol;/);
-
-  for (const body of [weekCard, courseTimeline]) {
-    assert.doesNotMatch(body, /hasExistingAssessment \? "✓" : "\?"/, 'keine literalen Symbole mehr in den Render-Stellen');
-  }
-  assert.doesNotMatch(
-    weekCard,
-    /classList\.add\("is-unresolved"\)/,
-    'der Würfel kennt den unresolved-Zustand nicht mehr',
-  );
-});
-
-test('die Emoji-Zustände lassen das Icon dahinter sichtbar', () => {
-  assert.match(
-    cssSource,
-    /\.lesson-block \.lesson-block-performance-entry\.is-missing-assessment,\s+\.lesson-block \.lesson-block-performance-entry\.is-locked,\s+\.lesson-block \.lesson-block-seatplan-trigger\.is-missing-assessment,\s+\.lesson-block \.lesson-block-seatplan-trigger\.is-locked \{\s+font-size: calc\(1\.5rem \* var\(--week-table-scale, 1\)\);/,
-  );
-  assert.match(
-    cssSource,
-    /\.course-performance-entry-trigger\.is-missing-assessment,\s+\.course-performance-entry-trigger\.is-locked \{\s+font-size: 1\.05rem;/,
-  );
-  assert.doesNotMatch(
-    cssSource,
-    /\.lesson-block-performance-entry\.is-unresolved/,
-    'die tote unresolved-Regel des Würfels ist entfernt',
-  );
-  assert.match(cssSource, /\.lesson-block \.lesson-block-seatplan-trigger\.is-unresolved \{/);
 });

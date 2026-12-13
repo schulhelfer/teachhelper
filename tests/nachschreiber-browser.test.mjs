@@ -1059,6 +1059,8 @@ test('Nachschreiber kombiniert synthetische PDF-Wochenraster und CSV-Dateien', {
     const selectedSources = { summary: status.textContent, files: loadedFiles(), error: importErrors.textContent };
     const timingNoteStatus = resultStatus.textContent;
     const combined = readSuggestions();
+    const regularCandidate = [...results.rows].find((row) => row.cells[2].textContent === 'CSV-KANDIDAT');
+    const regularCandidateColor = getComputedStyle(regularCandidate.cells[2]).color;
     const sourceTooltips = {
       csv: [...results.rows].find((row) => row.cells[2].textContent === 'CSV-KANDIDAT')?.title,
       pdf: [...results.rows].find((row) => row.cells[3].textContent === 'PDF-NEU')?.title,
@@ -1074,6 +1076,11 @@ test('Nachschreiber kombiniert synthetische PDF-Wochenraster und CSV-Dateien', {
     importFiles([csvFile('test-e', originalCsvRows)]);
     await waitForImport();
     const droppedSources = { summary: status.textContent, files: loadedFiles(), rows: readSuggestions(), errorsCleared: importErrors.hidden };
+    const warningRow = results.rows[results.rows.length - 1];
+    const expectedWarningStyle = document.createElement('span').style;
+    expectedWarningStyle.color = getComputedStyle(warningRow).getPropertyValue('--danger').trim();
+    const warningColors = [...warningRow.cells].slice(0, 6).map((cell) => getComputedStyle(cell).color);
+    const warningNotice = readNotice('Aufsicht anfragen', '7a');
 
     removeFile('test-c.csv');
     removeFile('zusatzhinweis.pdf');
@@ -1095,6 +1102,7 @@ test('Nachschreiber kombiniert synthetische PDF-Wochenraster und CSV-Dateien', {
       uploadLabel: byId('drop-zone').querySelector('.file-trigger-copy').innerText,
       noRasterRows, noRasterHint, restored, selectedSources, timingNoteStatus, timingNoteAfterSearch, busyDuringSelection,
       combined, sourceTooltips, droppedSources, afterRemovingDuplicates, afterRemovingUnique, afterRemovingAll, invalidFiles,
+      regularCandidateColor, warningColors, warningColor: expectedWarningStyle.color, warningNotice,
       dates: [[0, 'Mo'], [1, 'Di'], [10, 'Do'], [14, 'Mo'], [18, 'Fr'], [21, 'Mo']].map(([offset, prefix]) => `${prefix}, ${dateText(day(offset))}`),
     };
   });
@@ -1137,7 +1145,12 @@ test('Nachschreiber kombiniert synthetische PDF-Wochenraster und CSV-Dateien', {
   assert.equal(observed.droppedSources.summary, '10 Dateien · 15 Klausuren');
   assert.deepEqual(observed.droppedSources.files.slice(5), ['kopie-a.pdf', 'test-c.csv', 'kopie-b.pdf', 'test-d.csv', 'test-e.csv']);
   assert.equal(observed.droppedSources.errorsCleared, true);
-  assert.deepEqual(observed.droppedSources.rows, observed.combined.filter((row) => row[2] !== 'CSV-KANDIDAT'));
+  assert.deepEqual(observed.droppedSources.rows, [...observed.combined.slice(0, -1), [
+    ...observed.combined.at(-1).slice(0, 5), '3',
+  ]]);
+  assert.notEqual(observed.regularCandidateColor, observed.warningColor);
+  assert.deepEqual(observed.warningColors, Array(6).fill(observed.warningColor));
+  assert.match(observed.warningNotice, /Deiner Lerngruppe „7a“/);
   assert.deepEqual(observed.afterRemovingDuplicates, { summary: '7 Dateien · 14 Klausuren', note: '', rows: observed.combined });
   assert.deepEqual(observed.afterRemovingUnique, {
     summary: '6 Dateien · 13 Klausuren', rows: observed.combined.filter((row) => row[3] !== 'PDF-NEU'),

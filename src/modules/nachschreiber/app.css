@@ -493,6 +493,11 @@ button.nachschreiber-add-button {
   min-width: 180px;
 }
 
+.nachschreiber-weekly-exam-warning td:not(.nachschreiber-notice-cell),
+.nachschreiber-weekly-exam-warning .nachschreiber-period-match {
+  color: var(--danger);
+}
+
 .nachschreiber-notice-cell .nachschreiber-notice-trigger:first-child {
   margin-top: 0;
 }

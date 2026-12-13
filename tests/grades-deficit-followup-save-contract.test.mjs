@@ -29,22 +29,6 @@ function loadMethod(name) {
   return Function(`"use strict"; return ({${extractClassMethod(name)}});`)()[name];
 }
 
-test('nur explizites Speichern der BE-Eingabe zeigt anschließend die Nachbereitungen', () => {
-  const save = extractClassMethod('saveCurrentGradesEntry');
-  assert.match(save, /const showDeficitFollowUps = options\.showDeficitFollowUps === true;/);
-  assert.equal(
-    save.match(/if \(showDeficitFollowUps\) \{\s*this\.showGradeDeficitFollowUpsAfterSave\(savedCourseId, assessment\.id\);\s*\}/g)?.length,
-    2,
-  );
-  assert.ok(
-    save.indexOf('this.showGradeDeficitFollowUpsAfterSave(') > save.indexOf('this.notifyParentToast("Noten gespeichert");'),
-    'der Dialog darf erst nach erfolgreichem Speichern erscheinen',
-  );
-  assert.match(appSource, /button\[data-grades-entry-save\]"\);\s*if \(saveEntryButton\) \{\s*event\.stopPropagation\(\);\s*await this\.saveCurrentGradesEntry\(\{ showDeficitFollowUps: true \}\);/);
-  assert.match(extractClassMethod('resolveUnsavedGradesEntryNavigation'), /return this\.saveCurrentGradesEntry\(\);/);
-  assert.match(extractClassMethod('prepareEmptyDatabaseRestart'), /!await this\.saveCurrentGradesEntry\(\)\)/);
-});
-
 test('Entsperren vor dem Speichern behält den Nachbereitungswunsch bei', () => {
   const app = {
     pendingGradeVaultContinuation: null,

@@ -92,31 +92,37 @@ test('class flairs round-trip through participant controls and class sorting sta
     const lightColor = getComputedStyle(classPill).color;
     const pillLabel = classPill.getAttribute('aria-label');
     app.refs.sidebarGradeClassFlairSection = document.querySelector('#sidebar-grade-class-flair-section');
-    app.refs.sidebarGradeClassFlairInputs = document.querySelectorAll('[data-grade-class-flairs]');
+    const flairToggle = document.querySelector('#sidebar-grade-class-flair-toggle');
+    app.refs.sidebarGradeClassFlairToggle = flairToggle;
+    const flairControl = [flairToggle.type, flairToggle.getAttribute('role'), flairToggle.labels[0]?.textContent.trim()];
     const flairState = () => ({
       display: getComputedStyle(classPill).display,
-      checked: [...app.refs.sidebarGradeClassFlairInputs].find((input) => input.checked)?.value,
+      checked: flairToggle.checked,
       hidden: app.refs.sidebarGradeClassFlairSection.hidden,
-      disabled: [...app.refs.sidebarGradeClassFlairInputs].every((input) => input.disabled),
+      disabled: flairToggle.disabled,
     });
     const flairStates = { initial: flairState() };
     app.updateSidebarGradeClassFlairToggleState();
     flairStates.ready = flairState();
-    app.handleGradeClassFlairVisibilityChangeRequest('true');
+    app.handleGradeClassFlairVisibilityChangeRequest(true);
     flairStates.shown = flairState();
     app.locked = true;
-    app.handleGradeClassFlairVisibilityChangeRequest('false');
+    app.handleGradeClassFlairVisibilityChangeRequest(false);
     flairStates.locked = flairState();
     app.locked = false;
     vaultAccessible = false;
-    app.handleGradeClassFlairVisibilityChangeRequest('false');
+    app.handleGradeClassFlairVisibilityChangeRequest(false);
     flairStates.vault = flairState();
     vaultAccessible = true;
-    app.handleGradeClassFlairVisibilityChangeRequest('false');
+    app.handleGradeClassFlairVisibilityChangeRequest(false);
     flairStates.hidden = flairState();
     app.updateSidebarGradeNameOrderToggleState();
-    const overviewVisible = !app.refs.sidebarGradeClassSortControl.hidden && !app.refs.sidebarGradeClassSortToggle.disabled;
+    const sortToggle = app.refs.sidebarGradeClassSortToggle;
+    const sortControl = [sortToggle.type, sortToggle.getAttribute('role'), sortToggle.labels[0]?.textContent.trim()];
+    const overviewVisible = !app.refs.sidebarGradeClassSortControl.hidden && !sortToggle.disabled;
+    const sortInitiallyChecked = sortToggle.checked;
     app.handleGradeClassSortChangeRequest(true);
+    const sortEnabledChecked = sortToggle.checked;
     const classSorted = ids();
     app.gradesOverviewNameOrder = 'first';
     render();
@@ -141,10 +147,12 @@ test('class flairs round-trip through participant controls and class sorting sta
     const vaultIgnored = app.gradesOverviewSortByClass && app.refs.sidebarGradeClassSortToggle.disabled;
     vaultAccessible = true;
     commitAllowed = false;
+    sortToggle.checked = false;
     app.handleGradeClassSortChangeRequest(false);
-    const invalidIgnored = app.gradesOverviewSortByClass && app.refs.sidebarGradeClassSortToggle.checked;
+    const invalidIgnored = app.gradesOverviewSortByClass && sortToggle.checked;
     commitAllowed = true;
     app.handleGradeClassSortChangeRequest(false);
+    const sortDisabledChecked = sortToggle.checked;
     const disabledOrder = ids();
     const openDraft = () => {
       app.courseDialogDraft = app.buildCourseDialogDraft(course);
@@ -189,10 +197,13 @@ test('class flairs round-trip through participant controls and class sorting sta
     const gradesAfter = gradeSnapshot();
     return { zoe: zoe.id, beta: beta.id, gamma: gamma.id, sam: sam.id, reimport, reimportStudents, gradesBefore, gradesAfter,
       nameSorted, classSorted, classFirstSorted, disabledOrder, printNames, entryOrder, privacyNext,
-      entryPills, darkColor, lightColor, pillLabel, flairStates, overviewVisible, entryHidden, entryIgnored,
+      entryPills, darkColor, lightColor, pillLabel, flairControl, flairStates, overviewVisible, entryHidden, entryIgnored,
+      sortControl, sortInitiallyChecked, sortEnabledChecked, sortDisabledChecked,
       lockedIgnored, vaultIgnored, invalidIgnored, options, uncommitted, cancelled, saved, cleared, saves };
   });
   const { zoe, beta, gamma, sam } = result;
+  assert.deepEqual(result.sortControl, ['checkbox', 'switch', 'Nach Klassen']);
+  assert.deepEqual([result.sortInitiallyChecked, result.sortEnabledChecked, result.sortDisabledChecked], [false, true, false]);
   assert.deepEqual(result.nameSorted, [sam, zoe, beta, gamma]);
   assert.deepEqual(result.classSorted, [beta, gamma, zoe, sam]);
   assert.deepEqual(result.classFirstSorted, [gamma, beta, zoe, sam]);
@@ -204,13 +215,14 @@ test('class flairs round-trip through participant controls and class sorting sta
   assert.equal(result.pillLabel, 'Klasse b');
   assert.equal(result.darkColor, 'rgb(187, 247, 208)');
   assert.equal(result.lightColor, 'rgb(22, 101, 52)');
+  assert.deepEqual(result.flairControl, ['checkbox', 'switch', 'Klasse einblenden']);
   assert.deepEqual(result.flairStates, {
-    initial: { display: 'none', checked: 'false', hidden: false, disabled: true },
-    ready: { display: 'none', checked: 'false', hidden: false, disabled: false },
-    shown: { display: 'flex', checked: 'true', hidden: false, disabled: false },
-    locked: { display: 'flex', checked: 'true', hidden: false, disabled: true },
-    vault: { display: 'flex', checked: 'true', hidden: false, disabled: true },
-    hidden: { display: 'none', checked: 'false', hidden: false, disabled: false },
+    initial: { display: 'none', checked: false, hidden: false, disabled: true },
+    ready: { display: 'none', checked: false, hidden: false, disabled: false },
+    shown: { display: 'flex', checked: true, hidden: false, disabled: false },
+    locked: { display: 'flex', checked: true, hidden: false, disabled: true },
+    vault: { display: 'flex', checked: true, hidden: false, disabled: true },
+    hidden: { display: 'none', checked: false, hidden: false, disabled: false },
   });
   for (const key of ['overviewVisible', 'entryHidden', 'entryIgnored', 'lockedIgnored', 'vaultIgnored', 'invalidIgnored']) {
     assert.equal(result[key], true, key);

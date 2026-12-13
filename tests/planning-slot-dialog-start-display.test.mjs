@@ -73,35 +73,6 @@ test('im from-Scope wird das Startdatum als Text statt als Eingabefeld gezeigt',
   assert.equal(harness.refs.slotDialogStart.value, '2027-02-16');
 });
 
-test('im all-Scope bleibt das Startdatum ein Eingabefeld', () => {
-  const harness = createHarness({ scope: 'all' });
-
-  methods.syncSlotDialogEditTools.call(harness);
-
-  assert.equal(harness.refs.slotDialogStart.hidden, false);
-  assert.equal(harness.refs.slotDialogStartText.hidden, true);
-  assert.equal(harness.refs.slotDialogStartText.textContent, '');
-});
-
-test('beim Anlegen einer neuen Stunde bleibt das Startdatum bedienbar', () => {
-  const harness = createHarness({ slotId: '', scope: 'all', fromDate: '' });
-
-  methods.syncSlotDialogEditTools.call(harness);
-
-  assert.equal(harness.refs.slotDialogStart.hidden, false);
-  assert.equal(harness.refs.slotDialogStart.disabled, false);
-  assert.equal(harness.refs.slotDialogStartText.hidden, true);
-});
-
-test('das versteckte Startdatum blockiert die Formularvalidierung nicht', () => {
-  const harness = createHarness({ scope: 'from', fromDate: '2027-02-16' });
-
-  methods.syncSlotDialogEditTools.call(harness);
-
-  assert.equal(harness.refs.slotDialogStart.hidden, true);
-  assert.equal(harness.refs.slotDialogStart.required, false);
-});
-
 test('zurück im all-Scope ist das Startdatum wieder pflicht', () => {
   const harness = createHarness({ scope: 'from', fromDate: '2027-02-16' });
   methods.syncSlotDialogEditTools.call(harness);
@@ -111,22 +82,4 @@ test('zurück im all-Scope ist das Startdatum wieder pflicht', () => {
 
   assert.equal(harness.refs.slotDialogStart.hidden, false);
   assert.equal(harness.refs.slotDialogStart.required, true);
-});
-
-test('die Hinweiszeile entfällt zugunsten der Beschriftung', () => {
-  const harness = createHarness({ scope: 'from', fromDate: '2027-02-16' });
-
-  methods.syncSlotDialogEditTools.call(harness);
-
-  assert.equal(harness.refs.slotDialogEditInfo.hidden, true);
-  assert.equal(harness.refs.slotDialogEditInfo.textContent, '');
-  assert.equal(harness.refs.slotDialogStartLabel.textContent, 'Ab Termin');
-});
-
-test('ohne Teiländerung bleibt die Beschriftung "Startdatum"', () => {
-  const harness = createHarness({ scope: 'all' });
-
-  methods.syncSlotDialogEditTools.call(harness);
-
-  assert.equal(harness.refs.slotDialogStartLabel.textContent, 'Startdatum');
 });

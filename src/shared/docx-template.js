@@ -1913,7 +1913,7 @@ function getWordTableRowFormatting(doc, table, headerCells, replacements) {
   if (!replacement) return null;
   const numberColumn = findWordTableHeaderColumnIndex(headerCells, replacement.targetRowHeader);
   if (numberColumn < 0) return null;
-  const { mergeHeaders, mergedRows, shadedRows, fill, legacyFills = [] } = replacement.targetRowFormatting;
+  const { mergeHeaders, mergedRows, rowFills, taskFill, subtaskFill } = replacement.targetRowFormatting;
   const start = findWordTableHeaderColumnIndex(headerCells, mergeHeaders[0]);
   const end = findWordTableHeaderColumnIndex(headerCells, mergeHeaders[1]);
   const namespace = getWordNamespace(doc);
@@ -1926,14 +1926,14 @@ function getWordTableRowFormatting(doc, table, headerCells, replacements) {
   const getRows = () => getWordTableSectionTargetRows(
     getChildElementsByLocalName(table, "tr").slice(1), numberColumn, replacement.targetSectionEndText
   )?.rows || [];
-  return { numberColumn, columnCount: headerCells.length, merge, mergedRows, shadedRows, fill, legacyFills, getRows };
+  return { numberColumn, columnCount: headerCells.length, merge, mergedRows, rowFills, taskFill, subtaskFill, getRows };
 }
 
-function resetWordTableRowFormatting(doc, formatting) {
-  const { merge, fill, legacyFills, columnCount, numberColumn, getRows } = formatting;
+function resetWordTableRowFormatting(doc, { merge, taskFill, subtaskFill, columnCount, numberColumn, getRows }) {
   const namespace = getWordNamespace(doc);
-  let taskCells = [];
-  for (const row of getRows()) {
+  const itemNumber = /^\d+[a-z]*\.\d+$/i;
+  const taskNumber = /^\(\d+([a-z]*)\)$/i;
+  const rows = getRows().map((row) => {
     const cells = getChildElementsByLocalName(row, "tc");
     if (merge && cells.length === columnCount - 1) {
       const cell = cells[merge.start];
@@ -1950,30 +1950,36 @@ function resetWordTableRowFormatting(doc, formatting) {
     }
 
     const numberCell = cells[numberColumn];
-    const number = numberCell && normalizeWordCellText(getWordElementText(numberCell));
-    if (/^\d+[a-z]*\.\d+$/i.test(number)) {
-      const shades = taskCells.map((cell) => {
-        const properties = getChildElementsByLocalName(cell, "tcPr")[0];
-        return getChildElementsByLocalName(properties, "shd")[0];
-      });
-      const previousFill = shades[0]?.getAttributeNS(namespace, "fill");
-      if (previousFill && (previousFill === fill || legacyFills.includes(previousFill))
-        && shades.every((shade) => shade?.getAttributeNS(namespace, "fill") === previousFill
-          && !shade.hasAttributeNS(namespace, "themeFill"))) {
-        shades.forEach((shade) => shade.remove());
-      }
-    } else {
-      taskCells = cells;
+    return { cells, number: numberCell ? normalizeWordCellText(getWordElementText(numberCell)) : "" };
+  });
+  if (!rows.some(({ number }) => itemNumber.test(number))) return;
+  rows.forEach(({ cells, number }, index) => {
+    const match = number.match(taskNumber);
+    if (!match) return;
+    const expectedFill = match[1] ? subtaskFill : taskFill;
+    const followedByItem = itemNumber.test(rows[index + 1]?.number || "");
+    const shades = cells.map((cell) => {
+      const properties = getChildElementsByLocalName(cell, "tcPr")[0];
+      return getChildElementsByLocalName(properties, "shd")[0];
+    });
+    const previousFill = shades[0]?.getAttributeNS(namespace, "fill");
+    if (previousFill
+      && (previousFill === expectedFill || (followedByItem && [taskFill, subtaskFill].includes(previousFill)))
+      && shades.every((shade) => shade?.getAttributeNS(namespace, "fill") === previousFill
+        && shade.getAttributeNS(namespace, "val") === "clear"
+        && shade.getAttributeNS(namespace, "color") === "auto"
+        && !shade.hasAttributeNS(namespace, "themeFill"))) {
+      shades.forEach((shade) => shade.remove());
     }
-
-  }
+  });
 }
 
-function applyWordTableRowFormatting(doc, { merge, mergedRows, shadedRows, fill, getRows, columnCount }) {
+function applyWordTableRowFormatting(doc, { merge, mergedRows, rowFills, getRows, columnCount }) {
   const namespace = getWordNamespace(doc);
   getRows().forEach((row, index) => {
     const cells = getChildElementsByLocalName(row, "tc");
-    if (shadedRows[index]) {
+    const fill = rowFills[index];
+    if (fill) {
       cells.forEach((cell) => {
         const properties = ensureWordProperties(doc, cell, "tcPr");
         getChildElementsByLocalName(properties, "shd").forEach((shading) => shading.remove());

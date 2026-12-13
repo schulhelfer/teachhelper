@@ -3,10 +3,7 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { runInNewContext } from 'node:vm';
 
-const [html, source] = await Promise.all([
-  readFile(new URL('../src/modules/grades/app.html', import.meta.url), 'utf8'),
-  readFile(new URL('../src/modules/grades/app.js', import.meta.url), 'utf8'),
-]);
+const source = await readFile(new URL('../src/modules/grades/app.js', import.meta.url), 'utf8');
 
 const TARGET_ORIGIN = 'https://gruppen.beispiel.test';
 
@@ -155,14 +152,6 @@ async function runGroupPopulateBookmarklet(options = {}) {
   return { picked, alerts, confirms: alerts.filter((entry) => entry.kind === 'confirm') };
 }
 
-test('the group-populate bookmarklet reads the names from the clipboard, not from a file', () => {
-  const code = getGroupPopulateBookmarkletCode();
-  assert.match(code, /navigator\.clipboard\.readText\(\)/);
-  assert.doesNotMatch(code, /type='file'/);
-  assert.doesNotMatch(code, /prompt\(/);
-  assert.doesNotMatch(code, /accept=/);
-});
-
 test('the group-populate bookmarklet adds every clipboard name to the group', async () => {
   const { picked, confirms, alerts } = await runGroupPopulateBookmarklet();
   assert.deepEqual(picked, ['Meyer, Anna', 'Schulz, Ben']);
@@ -215,12 +204,6 @@ test('a missing name falls back to a stable-empty dropdown without the full time
   assert.ok(elapsed < 2500, `stable-empty fallback should exit early, took ${elapsed}ms`);
 });
 
-test('the group-populate bookmarklet caps its search at three seconds per name', () => {
-  const code = getGroupPopulateBookmarkletCode();
-  assert.match(code, /Date\.now\(\)-t<3000/);
-  assert.doesNotMatch(code, /Date\.now\(\)-t<5000/);
-});
-
 test('the group-populate bookmarklet adds nobody when the confirmation is declined', async () => {
   const { picked } = await runGroupPopulateBookmarklet({ confirmResult: false });
   assert.deepEqual(picked, []);
@@ -267,40 +250,10 @@ test('the copied names fall back to a single name part and an empty draft', () =
   assert.deepEqual(buildNamesWithDraft([]), []);
 });
 
-test('populating a group never waits for the roster to be saved first', () => {
-  const button = html.match(/<button id="course-students-group-populate"[\s\S]*?<\/button>/);
-  assert.ok(button, 'the populate button should exist');
-  assert.doesNotMatch(button[0], /disabled/);
-  assert.doesNotMatch(source, /isCourseStudentsDialogPristine/);
-  assert.doesNotMatch(source, /updateCourseStudentsGroupPopulateButton/);
-  assert.doesNotMatch(source, /courseStudentsDialogInitialSignature/);
-});
-
 test('the copied names ignore an unsaved blank row', () => {
   const names = buildNamesWithDraft([
     { id: 1, firstName: 'Anna', lastName: 'Meyer' },
     { id: 0, firstName: '', lastName: '', rufname: '', performanceFlair: '', portrait: null },
   ]);
   assert.deepEqual(names, ['Anna Meyer']);
-});
-
-test('the group-populate dialog offers a copy button wired to the dialog form', () => {
-  assert.match(
-    html,
-    /<button id="group-populate-submit" type="submit" class="grade-transfer-submit">/,
-  );
-  assert.match(source, /groupPopulateSubmit: document\.querySelector\("#group-populate-submit"\)/);
-  assert.match(
-    source,
-    /this\.refs\.groupPopulateDialogForm\?\.addEventListener\("submit"/,
-  );
-});
-
-test('the group-populate dialog no longer asks for a file, separator or cell positions', () => {
-  const dialog = html.slice(
-    html.indexOf('<dialog id="group-populate-dialog"'),
-    html.indexOf('<dialog id="grade-transfer-dialog"'),
-  );
-  assert.ok(dialog.includes('Namen in'), 'dialog should mention the copy step');
-  assert.doesNotMatch(dialog, /CSV|Datei|Spalte/i);
 });

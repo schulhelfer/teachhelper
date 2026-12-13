@@ -7,9 +7,16 @@ const {
   RANDOM_PICKER_MAX_WEIGHT,
   RANDOM_PICKER_MIN_WEIGHT,
   RANDOM_PICKER_SPIN_DURATION_MS,
+  normalizeRandomPickerAutoDisableSelected,
   normalizeRandomPickerWeight,
   pickWeightedRandomPickerCandidate,
 } = await import('../src/modules/random-picker/app.js');
+
+test('the picker normalizes the automatic exclusion option to a boolean', () => {
+  assert.equal(normalizeRandomPickerAutoDisableSelected(true), true);
+  assert.equal(normalizeRandomPickerAutoDisableSelected(false), false);
+  assert.equal(normalizeRandomPickerAutoDisableSelected('true'), false);
+});
 
 test('random picker weight normalization preserves the existing boundaries', () => {
   assert.equal(RANDOM_PICKER_MIN_WEIGHT, 0);

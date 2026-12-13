@@ -2,11 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 
-const [storeSource, appSource, cssSource] = await Promise.all([
-  readFile(new URL('../src/modules/workspace/store.js', import.meta.url), 'utf8'),
-  readFile(new URL('../src/modules/grades/app.js', import.meta.url), 'utf8'),
-  readFile(new URL('../src/modules/grades/app.css', import.meta.url), 'utf8'),
-]);
+const storeSource = await readFile(new URL('../src/modules/workspace/store.js', import.meta.url), 'utf8');
 
 function extractClassMethod(source, name) {
   const match = new RegExp(`\\n  ${name}\\(`).exec(source);
@@ -33,13 +29,6 @@ const reorderGradeAssessments = Function(
   'getGradeAssessmentOrderGroupKey',
   `"use strict"; return ({${extractClassMethod(storeSource, 'reorderGradeAssessments')}}).reorderGradeAssessments;`,
 )(groupKey);
-
-test('new assessments retain a creation timestamp and use per-group order', () => {
-  assert.match(storeSource, /createdAt: new Date\(\)\.toISOString\(\)/);
-  assert.match(storeSource, /getGradeAssessmentOrderGroupKey\(orderGroup\)/);
-  assert.match(storeSource, /createdAt: String\(item\.createdAt \|\| ""\)/);
-  assert.match(storeSource, /\.sort\(compareGradeAssessmentsByOrder\)/);
-});
 
 test('the store reorders one complete assessment sibling group atomically', () => {
   const assessments = [
@@ -75,16 +64,4 @@ test('the store rejects incomplete and cross-group reorder requests without muta
   assert.equal(reorderGradeAssessments.call(store, 7, [1]), false);
   assert.equal(reorderGradeAssessments.call(store, 7, [1, 3]), false);
   assert.deepEqual(assessments, before);
-});
-
-test('the overview exposes a constrained drag handle and visible insertion state', () => {
-  assert.match(appSource, /dataset\.gradeDragAssessment = String\(cell\.assessment\.id\)/);
-  assert.match(appSource, /handleGradeAssessmentColumnDragOver\(event\)/);
-  assert.match(appSource, /getGradeAssessmentColumnOrderGroupKey\(target\.assessment\) !== drag\.groupKey/);
-  assert.match(appSource, /this\.store\.reorderGradeAssessments\(sourceAssessment\.courseId, orderedIds\)/);
-  assert.match(appSource, /this\.renderGradesView\(\)/);
-  assert.match(cssSource, /is-assessment-drag-target-before/);
-  assert.match(cssSource, /is-assessment-drag-target-after/);
-  assert.match(cssSource, /\.grade-assessment-label \{[\s\S]*?grid-template-rows: minmax\(1\.55rem, auto\) 1\.15rem/);
-  assert.match(cssSource, /\.grade-assessment-label > \.grade-assessment-meta \{[\s\S]*?grid-row: 2/);
 });

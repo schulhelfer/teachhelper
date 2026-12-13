@@ -683,7 +683,7 @@ test('Ausgewählte LaTeX-Listen bleiben beim Neuimport und im Word-Erwartungshor
     });
     const legacyTemplate = await createDocxFromPreparedTemplate(prepared, {}, {
       tableColumnReplacements: record.tableColumnReplacements.map((replacement) => replacement.targetRowFormatting
-        ? { ...replacement, targetRowFormatting: { ...replacement.targetRowFormatting, fill: 'F2F2F2' } }
+        ? { ...replacement, targetRowFormatting: { ...replacement.targetRowFormatting, rowFills: [null, 'D9D9D9'] } }
         : replacement),
     });
     const unscored = await readEwhDocx(download.bytes);
@@ -694,9 +694,19 @@ test('Ausgewählte LaTeX-Listen bleiben beim Neuimport und im Word-Erwartungshor
     delete partWithoutItems.items;
     partWithoutItems.maxBe = 3.5;
     if (!app.updateGradeTestContextTasks(tasksWithoutItems)) throw new Error('Item-Struktur konnte nicht entfernt werden');
+    app.getCurrentExpectationHorizonTemplateBytes = async () => download.bytes;
     const withoutItems = await readEwhDocx((await app.buildCurrentExpectationHorizonDialogTemplateDownload()).bytes);
     app.getCurrentExpectationHorizonTemplateBytes = async () => legacyTemplate;
     const legacyWithoutItems = await readEwhDocx((await app.buildCurrentExpectationHorizonDialogTemplateDownload()).bytes);
+    app.getCurrentExpectationHorizonTemplateBytes = async () => templateBytes;
+    const freshWithoutItems = await readEwhDocx((await app.buildCurrentExpectationHorizonDialogTemplateDownload()).bytes);
+    const mixedTasks = [
+      { id: 'plain-task', maxBe: 1 },
+      { id: 'group', subTasks: [{ id: 'plain-part', maxBe: 2 }, { id: 'with-items', items: [{ id: 'criterion', maxBe: 1 }] }] },
+    ];
+    const mixed = await readEwhDocx(await createDocxFromPreparedTemplate(await prepareDocxTemplate(templateBytes), {}, {
+      tableColumnReplacements: app.buildExpectationHorizonTaskTemplateColumnReplacements(mixedTasks),
+    }));
     app.gradesEntryDraft = withItemsDraft;
     const custom = await createDocxFromPreparedTemplate(await prepareDocxTemplate(templateBytes), {}, {
       tableColumnReplacements: [{ header: 'Erwartete Prüfungsleistungen', values: ['Eigener Text 1', 'Eigener Text 2'] }],
@@ -718,7 +728,7 @@ test('Ausgewählte LaTeX-Listen bleiben beim Neuimport und im Word-Erwartungshor
     return { initial, initialItems, imported: imported.rows, second, before, after, saved, unscored: unscored.rows, scored: scored.rows,
       custom: customResult.rows, math: scored.math, conflict,
       rowLayouts: [imported, unscored, scored].map(({ rowLayouts }) => rowLayouts),
-      withoutItems, legacyWithoutItems, rootWithItem,
+      withoutItems, legacyWithoutItems, freshWithoutItems, mixed, rootWithItem,
       itemIndents: [imported, unscored, scored].map(({ performanceIndents }) => performanceIndents.slice(3, 5)) };
   });
   assert.equal(result.initial.accepted, true);
@@ -750,9 +760,9 @@ test('Ausgewählte LaTeX-Listen bleiben beim Neuimport und im Word-Erwartungshor
   }
   assert.deepEqual(result.itemIndents, [[[], []], [[], []], [[], []]]);
   for (const rows of result.rowLayouts) {
-    assert.deepEqual(rows[0].fills, Array(5).fill('BFBFBF'));
-    assert.deepEqual(rows[1].fills, Array(5).fill(null));
-    assert.deepEqual(rows[2].fills, Array(5).fill('D9D9D9'));
+    assert.deepEqual(rows[0].fills, Array(5).fill('A6A6A6'));
+    assert.deepEqual(rows[1].fills, Array(5).fill('D9D9D9'));
+    assert.deepEqual(rows[2].fills, Array(5).fill('F2F2F2'));
     assert.deepEqual(rows[2].spans, [1, 1, 1, 1, 1]);
     for (const row of rows.slice(3, 5)) {
       assert.deepEqual(row.spans, [1, 2, 1, 1]);
@@ -760,11 +770,16 @@ test('Ausgewählte LaTeX-Listen bleiben beim Neuimport und im Word-Erwartungshor
       assert.equal(row.widths[1], rows[2].widths[1] + rows[2].widths[2]);
       assert.ok(row.performanceAlignment.length && row.performanceAlignment.every((value) => value === 'left'));
     }
-    assert.deepEqual(rows.at(-1).fills, Array(5).fill('BFBFBF'));
+    assert.deepEqual(rows.at(-1).fills, Array(5).fill('A6A6A6'));
   }
-  assert.deepEqual(result.withoutItems.rows.map((row) => row[0]), ['Nr.', '(1)', '(2a)', '∑']);
-  assert.deepEqual(result.withoutItems.rowLayouts[2].fills, Array(5).fill(null));
-  assert.deepEqual(result.legacyWithoutItems.rowLayouts[2].fills, Array(5).fill(null));
+  for (const doc of [result.withoutItems, result.legacyWithoutItems, result.freshWithoutItems]) {
+    assert.deepEqual(doc.rows.map((row) => row[0]), ['Nr.', '(1)', '(2a)', '∑']);
+    assert.deepEqual(doc.rowLayouts.slice(1, -1).map(({ fills }) => fills), [Array(5).fill(null), Array(5).fill(null)]);
+  }
+  assert.deepEqual(result.mixed.rows.map((row) => row[0]), ['Nr.', '(1)', '(2a)', '(2b)', '2b.1', '∑']);
+  assert.deepEqual(result.mixed.rowLayouts.slice(1, -1).map(({ fills }) => fills), [
+    Array(5).fill('D9D9D9'), Array(5).fill('F2F2F2'), Array(5).fill('F2F2F2'), Array(4).fill(null),
+  ]);
   assert.deepEqual(result.rootWithItem.rows[1].slice(0, 4), ['(1)', 'Eigener Text 1', 'II', '4']);
   assert.deepEqual(result.rootWithItem.rowLayouts[1].fills, Array(5).fill('D9D9D9'));
   assert.deepEqual(result.rootWithItem.rowLayouts[2].spans, [1, 2, 1, 1]);

@@ -438,12 +438,12 @@ test('table layouts from the OCR engine mark rows whose recognized text was adju
   installImage(t);
   const word = (line, index, left, width, text) => `5\t1\t1\t1\t${line}\t${index}\t${left}\t${line * 30}\t${width}\t20\t90\t${text}`;
   const tsv = [
-    word(1, 1, 10, 70, 'Müller'), word(1, 2, 200, 40, 'Tim'), word(1, 3, 405, 30, '9a'),
+    word(1, 1, 10, 70, 'Müster'), word(1, 2, 200, 40, 'Demob'), word(1, 3, 405, 30, '9a'),
     word(2, 1, 10, 60, 'Bauer'), word(2, 2, 200, 40, 'Max'), word(2, 3, 404, 30, 'sa'),
     word(3, 1, 10, 60, 'Lang'), word(3, 2, 200, 40, 'Lea'), word(3, 3, 406, 28, '9b'),
   ].join('\n');
   const results = [];
-  const state = setup(async () => ({ text: 'Müller Tim 9a\nBauer Max sa\nLang Lea 9b', tsv }));
+  const state = setup(async () => ({ text: 'Müster Demob 9a\nBauer Max sa\nLang Lea 9b', tsv }));
   state.api.open((names) => { results.push(names); return { added: names.length, skipped: 0 }; });
   await selectImage(state.refs);
   state.refs.recognize.fire('click');
@@ -472,7 +472,7 @@ test('table layouts from the OCR engine mark rows whose recognized text was adju
   assert.equal(restored.attributes['data-app-tooltip-tone'], undefined);
   state.form.fire('submit');
   assert.deepEqual(results, [[
-    { lastName: 'Müller', firstName: 'Tim', classFlair: 'a' },
+    { lastName: 'Müster', firstName: 'Demob', classFlair: 'a' },
     { lastName: 'Bauer', firstName: 'Max', classFlair: 'a' },
     { lastName: 'Lang', firstName: 'Lea', classFlair: 'b' },
   ]]);

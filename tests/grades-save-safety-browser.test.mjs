@@ -91,6 +91,8 @@ test('BE saving uses one verified write and keeps drafts on errors and conflicts
       document.body.replaceChildren(content);
       const messages = [];
       const toasts = [];
+      const followUps = [];
+      const showDeficitFollowUps = ['existing', 'verification'].includes(scenario);
       let baselineReads = 0;
       let contextReads = 0;
       const app = Object.create(GradesApp.prototype);
@@ -112,6 +114,7 @@ test('BE saving uses one verified write and keeps drafts on errors and conflicts
         confirmGradesEntryAssessmentDestructiveChanges: async () => true,
         showInfoMessage: async (message) => { messages.push(message); },
         notifyParentToast: (message) => { toasts.push(message); },
+        showGradeDeficitFollowUpsAfterSave: (id, savedAssessmentId) => { followUps.push([id, savedAssessmentId]); },
         updateGradeVaultActionButtons() {}, dispatchGradesUnsavedState() {},
         renderGradesEntryDistributionOverlay() {}, syncSegmentControlSlideStates() {},
         renderGradesView() {}, refreshOpenExpectationHorizonDialogTemplate() {}, focusGradeAssessmentInput() {},
@@ -152,7 +155,7 @@ test('BE saving uses one verified write and keeps drafts on errors and conflicts
       let saved;
       let reportedSuccessBeforeClose = false;
       if (committed) {
-        const save = app.saveCurrentGradesEntry();
+        const save = app.saveCurrentGradesEntry({ showDeficitFollowUps });
         if (['existing', 'new', 'encrypted', 'verification'].includes(scenario)) {
           await writeStarted;
           reportedSuccessBeforeClose = toasts.includes('Noten gespeichert') || !app.gradesEntryDraftDirty;
@@ -185,6 +188,7 @@ test('BE saving uses one verified write and keeps drafts on errors and conflicts
         scenario, saved, committed, writes, commitBaselineReads, commitContextReads, keptBaseline,
         dirty: Boolean(app.gradesEntryDraftDirty), courseDirty: runtime.dirtyCourseIds.has(courseId),
         reportedSuccessBeforeClose, messages: [...messages], toasts: [...toasts],
+        followUps: [...followUps], expectedFollowUps: saved && showDeficitFollowUps ? [[courseId, savedAssessmentId]] : [],
         fileUnchanged: bytes.length === bytesBeforeSave.length && bytes.every((byte, index) => byte === bytesBeforeSave[index]),
         initialFileRestored: bytes.length === initialBytes.length && bytes.every((byte, index) => byte === initialBytes[index]),
         otherCourseUnchanged: saved && otherSegment(persisted) === otherSegment(initialSegments),
@@ -216,6 +220,7 @@ test('BE saving uses one verified write and keeps drafts on errors and conflicts
     assert.equal(result.commitBaselineReads, 0, result.scenario);
     assert.ok(result.commitContextReads <= 30, result.scenario);
     assert.equal(result.reportedSuccessBeforeClose, false, result.scenario);
+    assert.deepEqual(result.followUps, result.expectedFollowUps, result.scenario);
     if (['existing', 'new', 'encrypted', 'manual'].includes(result.scenario)) {
       assert.equal(result.saved, true, result.scenario);
       assert.equal(result.writes, 1, result.scenario);

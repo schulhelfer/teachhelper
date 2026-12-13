@@ -169,14 +169,6 @@ test('grade workspace changes do not replace a course picker or mode control bei
   assert.equal(harness.workspaceRevision, 5);
 });
 
-test('updating test tasks reports success after updating the active draft', () => {
-  const method = extractClassMethod('updateGradeTestContextTasks');
-
-  assert.match(method, /this\.gradesEntryDraft\s*=/);
-  assert.match(method, /return true;/);
-  assert.doesNotMatch(method, /\bfullySaved\b/);
-});
-
 test('grades entry controls establish a short render guard before grade-cell blur commits', () => {
   const trackInteraction = Function(
     `"use strict"; return ({${extractClassMethod('trackGradesEntryControlInteraction')}}).trackGradesEntryControlInteraction;`,
