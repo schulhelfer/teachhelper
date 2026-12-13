@@ -12,7 +12,7 @@ import {
 
 const batchId = '0123456789abcdef0123456789abcdef';
 const names = ['Änne & O\'Neil %TEMP% ! $(echo test).docx', 'Ben (2).docx'];
-const folderName = "KA-Mathematik Ä & O'Neil %TEMP% ! $(echo test) 😀-11-1-2";
+const folderName = "Künste & 'Design' %TEMP% ! $(echo test) 😀-1-2 (NT)";
 const bundle = (platform = 'windows', fileNames = names, desiredFolderName = folderName) => createExpectationHorizonPrintBundle({
   batchId, platform, fileNames, folderName: desiredFolderName, zipFileName: 'Erwartungshorizonte - Kurs.zip',
 });
@@ -228,6 +228,7 @@ test('Exportpakete sind eindeutig, portabel und enthalten Daten ausschließlich 
   assert.equal(bundle(null).command, '');
   const first = createExpectationHorizonPrintBundle({ fileNames: names, platform: null });
   const second = createExpectationHorizonPrintBundle({ fileNames: names, platform: null });
+  assert.equal(first.folderName, 'Kurs-1');
   assert.notEqual(first.batchId, second.batchId);
 });
 

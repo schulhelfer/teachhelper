@@ -94,6 +94,23 @@ test('task text is not italic when solutions are off', () => {
   assert.equal(plainText(result), 'Bestimme alle Nullstellen von f.');
 });
 
+test('deutsche LaTeX-Anführungszeichen schließen direkt vor Satzzeichen', () => {
+  for (const ending of [String.raw`\grqq.`, String.raw`\grqq .`, String.raw`\grqq{}.`]) {
+    const result = cleanExpectationHorizonLatexTask(String.raw`\glqq Beispiel${ending}`);
+    assert.equal(plainText(result), '„Beispiel“.');
+  }
+  for (const ending of [String.raw`\grqq danach`, String.raw`\grqq{} danach`]) {
+    const result = cleanExpectationHorizonLatexTask(String.raw`\glqq{}Beispiel${ending}`);
+    assert.equal(plainText(result), '„Beispiel“ danach');
+  }
+});
+
+test('zitierte Formeln schließen direkt an die deutschen Anführungszeichen an', () => {
+  const result = cleanExpectationHorizonLatexTask(String.raw`\glqq $x$\grqq.`);
+  assert.equal(plainText(result), '„x“.');
+  assert.deepEqual(result.runs.filter((run) => run.math).map((run) => run.text), ['x']);
+});
+
 test('tasks receive letter labels and formulas stay math runs', () => {
   const result = cleanExpectationHorizonLatexTask(
     'Untersuche $f(x)=x^2$.\n\\begin{tasks}\n\\task Skizziere den Graphen.\n\\task Bestimme die Nullstellen. \\lsg{$x=0$}\n\\end{tasks}'

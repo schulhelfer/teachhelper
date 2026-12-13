@@ -751,6 +751,8 @@ function cleanExpectationHorizonLatexSegment(text, options = {}) {
     .replace(/\\end\{[^}]+\}/g, " ")
     .replace(EXPECTATION_HORIZON_LATEX_TEXT_CHECKBOXES, (command, status) => formatExpectationHorizonLatexCheckbox(status, options.includeSolutions))
     .replace(/\\&/g, "&")
+    .replace(/\\glqq(?![a-zA-Z])(?:\{\})?[ \t]*/g, "„")
+    .replace(/\\grqq(?![a-zA-Z])(?:\{\})?(?:[ \t]+(?=[.,;:!?…)\]]))?/g, "“")
     .replace(/\\[a-zA-Z]+\*?(?:\s*\[[^\]]*\]|\s*\{[^{}]*\})*/g, " ")
     .replace(/\\./g, " ")
     .replace(/[{}]/g, "");
@@ -794,10 +796,10 @@ function appendExpectationHorizonLatexTaskRun(runs, text, options = {}) {
       && nextStart
       && !/\s$/.test(previousText)
       && !/^\s/.test(nextText)
-      && !/[\[({/]/u.test(previousEnd)
+      && !/[\[({/„]/u.test(previousEnd)
       && previousEnd !== "-"
       && nextStart !== "-"
-      && !/[.,;:!?)]/u.test(nextStart)
+      && !/[.,;:!?)“]/u.test(nextStart)
       && !(previous.math && nextRun.math)
     );
     if (shouldInsertSpace) {

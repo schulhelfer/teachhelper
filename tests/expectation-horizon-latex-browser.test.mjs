@@ -218,7 +218,7 @@ const latex = [
   '\\begin{Aufgabe}[BE: 4]',
   'Erste Zeile\\\\',
   'zweite Zeile',
-  'dritte Zeile.',
+  String.raw`Dritte Zeile mit \glqq Beispiel\grqq.`,
   '',
   'Neuer Absatz.',
   '\\lsg{Lösung eins\\newline Lösung zwei}',
@@ -248,7 +248,7 @@ test('LaTeX-Zeilenumbrüche und Lösungen erscheinen als eigene Absätze im EWH'
     assert.deepEqual(result.rows.flatMap((row) => row.paragraphs), [
       { text: 'Erste Zeile', italic: true, bullet: null },
       { text: 'zweite Zeile', italic: true, bullet: null },
-      { text: 'dritte Zeile.', italic: true, bullet: null },
+      { text: 'Dritte Zeile mit „Beispiel“.', italic: true, bullet: null },
       { text: 'Neuer Absatz.', italic: true, bullet: null },
       { text: 'Lösung eins', italic: false, bullet: null },
       { text: 'Lösung zwei', italic: false, bullet: null },
@@ -271,7 +271,7 @@ test('LaTeX-Zeilenumbrüche und Lösungen erscheinen als eigene Absätze im EWH'
     assert.deepEqual(result.rows.flatMap((row) => row.paragraphs), [
       { text: 'Erste Zeile', italic: false, bullet: null },
       { text: 'zweite Zeile', italic: false, bullet: null },
-      { text: 'dritte Zeile.', italic: false, bullet: null },
+      { text: 'Dritte Zeile mit „Beispiel“.', italic: false, bullet: null },
       { text: 'Neuer Absatz.', italic: false, bullet: null },
       { text: 'Erste Teilaufgabe.', italic: false, bullet: null },
       { text: 'Zweite Teilaufgabe.', italic: false, bullet: null },

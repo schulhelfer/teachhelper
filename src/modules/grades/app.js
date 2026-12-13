@@ -21917,11 +21917,13 @@ class GradesApp {
     const courseName = this.sanitizeExpectationHorizonFileName(context?.course?.name, "Kurs");
     const halfYear = normalizeGradeHalfYear(context?.values?.halfYear) === "h2" ? "2" : "1";
     const assessmentNumber = formatGradeAssessmentNumber(context?.values?.assessmentNumber);
-    const suffix = assessmentNumber ? `-${halfYear}-${assessmentNumber}` : `-${halfYear}`;
+    const numberSuffix = assessmentNumber ? `-${assessmentNumber}` : "";
+    const makeupSuffix = context?.values?.isMakeupAssessment === true ? " (NT)" : "";
+    const suffix = `-${halfYear}${numberSuffix}${makeupSuffix}`;
     const characters = Array.from(courseName);
     const encoder = new TextEncoder();
-    while (encoder.encode(`KA-${characters.join("")}${suffix}`).length > 240) characters.pop();
-    return `KA-${characters.join("") || "Kurs"}${suffix}`;
+    while (encoder.encode(`${characters.join("")}${suffix}`).length > 240) characters.pop();
+    return `${characters.join("") || "Kurs"}${suffix}`;
   }
 
   downloadExpectationHorizonZip(files, fileName = "Erwartungshorizonte.zip", folderName) {
