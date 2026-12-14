@@ -1932,7 +1932,7 @@ function getWordTableRowFormatting(doc, table, headerCells, replacements) {
 function resetWordTableRowFormatting(doc, { merge, taskFill, subtaskFill, columnCount, numberColumn, getRows }) {
   const namespace = getWordNamespace(doc);
   const itemNumber = /^\d+[a-z]*\.\d+$/i;
-  const taskNumber = /^\(\d+([a-z]*)\)$/i;
+  const taskNumber = /^\((\d+)([a-z]*)\)$/i;
   const rows = getRows().map((row) => {
     const cells = getChildElementsByLocalName(row, "tc");
     if (merge && cells.length === columnCount - 1) {
@@ -1952,12 +1952,15 @@ function resetWordTableRowFormatting(doc, { merge, taskFill, subtaskFill, column
     const numberCell = cells[numberColumn];
     return { cells, number: numberCell ? normalizeWordCellText(getWordElementText(numberCell)) : "" };
   });
-  if (!rows.some(({ number }) => itemNumber.test(number))) return;
+  const hasItems = rows.some(({ number }) => itemNumber.test(number));
   rows.forEach(({ cells, number }, index) => {
     const match = number.match(taskNumber);
     if (!match) return;
-    const expectedFill = match[1] ? subtaskFill : taskFill;
-    const followedByItem = itemNumber.test(rows[index + 1]?.number || "");
+    const [, taskIndex, part] = match;
+    const nextNumber = rows[index + 1]?.number || "";
+    if (!hasItems && (part || nextNumber.toLowerCase() !== `(${taskIndex}a)`)) return;
+    const expectedFill = part ? subtaskFill : taskFill;
+    const followedByItem = itemNumber.test(nextNumber);
     const shades = cells.map((cell) => {
       const properties = getChildElementsByLocalName(cell, "tcPr")[0];
       return getChildElementsByLocalName(properties, "shd")[0];

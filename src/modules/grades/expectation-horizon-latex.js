@@ -220,6 +220,7 @@ function scanExpectationHorizonLatexTaskLists(source, options) {
   let foundTask = false;
   let inTask = false;
   let partLength = 0;
+  let firstTaskStart = 0;
   let closedTaskList = false;
   let solutionEnvironment = null;
   const append = (end) => {
@@ -298,6 +299,8 @@ function scanExpectationHorizonLatexTaskLists(source, options) {
         parts.push([]);
         itemRanges.push([]);
         partLength = 0;
+      } else {
+        firstTaskStart = partLength + 1;
       }
       foundTask = true;
       inTask = true;
@@ -309,6 +312,7 @@ function scanExpectationHorizonLatexTaskLists(source, options) {
   return {
     parts: foundTask ? parts.map((part) => part.join("\n")) : [],
     itemRanges: foundTask ? itemRanges : [],
+    firstTaskStart,
     solutionLists,
     standaloneLists,
     closedTaskList
@@ -320,7 +324,12 @@ export function splitExpectationHorizonLatexSubTasks(source, options = {}) {
 }
 
 export function inspectExpectationHorizonLatexSubTasks(source, options = {}) {
-  const { parts, itemRanges, solutionLists, standaloneLists } = scanExpectationHorizonLatexTaskLists(source, options);
+  const { parts, itemRanges, firstTaskStart, solutionLists, standaloneLists } = scanExpectationHorizonLatexTaskLists(source, options);
+  const introduction = parts.length > 1 ? parts[0].slice(0, firstTaskStart) : "";
+  if (introduction) {
+    parts[0] = parts[0].slice(firstTaskStart);
+    itemRanges[0] = itemRanges[0].map(([start, end]) => [start - firstTaskStart, end - firstTaskStart]);
+  }
   const appendSolution = (index, solution, ranges, command) => {
     const prefix = `\n\\${command}{`;
     if (command === "liniert") {
@@ -352,7 +361,7 @@ export function inspectExpectationHorizonLatexSubTasks(source, options = {}) {
     }
     solutions.forEach((solution, index) => appendSolution(index, solution, solutionRanges[index], command));
   }
-  return { parts, itemRanges };
+  return { parts, itemRanges, introduction };
 }
 
 function scanExpectationHorizonLatexItemLists(source, insideLiniert) {

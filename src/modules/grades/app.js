@@ -20410,17 +20410,22 @@ class GradesApp {
       this.setExpectationHorizonStatus("Ergänze EWH-Vorlage...");
       await this.yieldToBrowser();
       const competenceExpectations = normalizeGradeCompetenceExpectations(draft.competenceExpectations || assessment?.competenceExpectations);
-      const rowTasks = getGradeTestDetailRows(gradeTasks);
-      const hasDetailRows = rowTasks.some((task) => task.parentId || task.itemOf);
+      const summaryIds = [];
       const contentByTaskId = new Map();
       gradeTasks.forEach((task, index) => {
         const entry = taskEntries[index];
         if (entry?.subTasks?.length) {
+          if (this.getExpectationHorizonLatexTaskPlainText(entry.content)) {
+            summaryIds.push(task.id);
+            contentByTaskId.set(task.id, entry.content);
+          }
           entry.subTasks.forEach((content, partIndex) => contentByTaskId.set(task.subTasks[partIndex].id, content));
         } else if (entry) {
           contentByTaskId.set(task.subTasks?.[0]?.id || task.id, entry.content);
         }
       });
+      const rowTasks = this.getExpectationHorizonRows(gradeTasks, summaryIds);
+      const hasDetailRows = rowTasks.some((task) => task.parentId || task.itemOf);
       const tasks = hasDetailRows
         ? rowTasks.map((task) => task.itemOf ? this.getExpectationHorizonItemPerformance(task) : this.buildExpectationHorizonTaskPerformanceValue(
           contentByTaskId.get(task.id) || "",
@@ -20432,13 +20437,14 @@ class GradesApp {
         ));
       const sourceTemplate = draft.expectationHorizonTemplateFile || currentTemplate;
       const sourceRowIds = sourceTemplate?.taskRowIds || (
-        sourceTemplate || taskIdRemap.size ? getGradeTestTaskUnits(draft.testTasks).map((task) => task.id) : null
+        sourceTemplate || taskIdRemap.size || summaryIds.length ? getGradeTestTaskUnits(draft.testTasks).map((task) => task.id) : null
       );
       const mappedTemplate = sourceRowIds && { taskRowIds: sourceRowIds.map((id) => taskIdRemap.get(id) || id) };
       const templateBytes = await this.getCurrentExpectationHorizonTemplateBytes();
       const preparedTemplate = await prepareDocxTemplateInWorker(templateBytes);
       const bytes = await createDocxFromPreparedTemplate(preparedTemplate, {}, {
         tableColumnReplacements: this.buildExpectationHorizonTaskTemplateColumnReplacements(gradeTasks, mappedTemplate, {
+          rows: rowTasks,
           includeItemText: false
         }).concat([
           {
@@ -20531,9 +20537,9 @@ class GradesApp {
       cursor = endIndex + endMarker.length;
       taskNumber += 1;
       const { args, rest } = this.extractExpectationHorizonLatexLeadingOptionalArguments(source.slice(bodyStart, endIndex));
-      const { parts: subTasks, itemRanges } = inspectExpectationHorizonLatexSubTasks(rest, { includeSolutions, taskNumber });
+      const { parts: subTasks, itemRanges, introduction } = inspectExpectationHorizonLatexSubTasks(rest, { includeSolutions, taskNumber });
       const { maxBe, subTaskMaxBe } = this.parseExpectationHorizonLatexTaskMetadata(args, taskNumber, subTasks.length);
-      const content = subTasks.length ? "" : cleanExpectationHorizonLatexTask(rest, { includeSolutions });
+      const content = cleanExpectationHorizonLatexTask(subTasks.length ? introduction : rest, { includeSolutions });
       const itemSources = (subTasks.length ? subTasks : [rest]).map((source, index) => ({
         source,
         lists: findExpectationHorizonLatexItemLists(source, itemRanges[index])
@@ -21194,8 +21200,23 @@ class GradesApp {
     setTimeout(() => URL.revokeObjectURL(url), 3000);
   }
 
-  getExpectationHorizonTaskRowSources(tasks, template = null) {
+  getExpectationHorizonRows(tasks, summaryIds = []) {
     const rows = getGradeTestDetailRows(tasks);
+    if (!summaryIds.length) return rows;
+    const ids = new Set(summaryIds);
+    const summariesByFirstPart = new Map();
+    normalizeGradeTestTasks(tasks, { ensureDefault: false }).forEach((task, index) => {
+      if (task.subTasks?.length && ids.has(task.id)) {
+        summariesByFirstPart.set(task.subTasks[0].id, { id: task.id, label: String(index + 1), summaryTask: task });
+      }
+    });
+    return rows.flatMap((row) => {
+      const summary = summariesByFirstPart.get(row.id);
+      return summary ? [summary, row] : [row];
+    });
+  }
+
+  getExpectationHorizonTaskRowSources(tasks, rows, template) {
     const sourceIds = Array.isArray(template?.taskRowIds) ? template.taskRowIds
       : rows.some((row) => row.itemOf) ? getGradeTestTaskUnits(tasks).map((task) => task.id) : null;
     if (!sourceIds) return null;
@@ -21208,9 +21229,10 @@ class GradesApp {
   }
 
   getExpectationHorizonDetailMaxBe(row) {
-    if (!row.items?.length) return formatGradeBeValue(row.maxBe);
-    if (row.items.some((item) => !(item.maxBe > 0))) return "";
-    return formatGradeBeValue(row.items.reduce((sum, item) => sum + item.maxBe, 0));
+    const scoringTasks = row.summaryTask ? getGradeTestScoringTasks([row.summaryTask]) : row.items;
+    if (!scoringTasks?.length) return formatGradeBeValue(row.maxBe);
+    if (scoringTasks.some((task) => !(task.maxBe > 0))) return "";
+    return formatGradeBeValue(scoringTasks.reduce((sum, task) => sum + task.maxBe, 0));
   }
 
   getExpectationHorizonItemPerformance(item) {
@@ -21222,8 +21244,10 @@ class GradesApp {
     return { runs: [{ ...firstParagraph, text: `- ${first.text.replace(/^\s*-\s+/u, "")}`, paragraphBreak: true }, ...rest] };
   }
 
-  buildExpectationHorizonTaskTemplateColumnReplacements(tasks = [], template = null, { includeItemText = true } = {}) {
-    const rows = getGradeTestDetailRows(tasks);
+  buildExpectationHorizonTaskTemplateColumnReplacements(tasks = [], template = null, {
+    includeItemText = true,
+    rows = this.getExpectationHorizonRows(tasks, template?.taskRowIds)
+  } = {}) {
     if (!rows.length) {
       return [];
     }
@@ -21244,11 +21268,15 @@ class GradesApp {
         targetRowFormatting: {
           taskFill,
           subtaskFill,
-          rowFills: rows.map((task) => hasItems && !task.itemOf ? (task.parentId ? subtaskFill : taskFill) : null),
+          rowFills: rows.map((row) => {
+            if (row.summaryTask) return taskFill;
+            if (!hasItems || row.itemOf) return null;
+            return row.parentId ? subtaskFill : taskFill;
+          }),
           mergedRows: itemRows,
           mergeHeaders: ["Erwartete Prüfungsleistungen", "AFB"]
         },
-        sourceRowIndices: this.getExpectationHorizonTaskRowSources(tasks, template),
+        sourceRowIndices: this.getExpectationHorizonTaskRowSources(tasks, rows, template),
         removeUnusedTargetRows: true
       },
       {
@@ -21780,7 +21808,7 @@ class GradesApp {
     const values = context.values || {};
     const includeExpectedPerformanceCompetences = options.includeExpectedPerformanceCompetences !== false;
     const tasks = getGradeTestScoringTasks(values.testTasks);
-    const detailRows = getGradeTestDetailRows(values.testTasks);
+    const detailRows = this.getExpectationHorizonRows(values.testTasks, values.expectationHorizonTemplateFile?.taskRowIds);
     const deficitFollowUpTargets = getGradeTestDeficitFollowUpTargets(values.testTasks);
     const scale = normalizeGradeTestScale(values.testScale);
     const scaleSnapshot = values.testScaleSnapshot
@@ -21798,12 +21826,13 @@ class GradesApp {
     const competenceExpectations = normalizeGradeCompetenceExpectations(values.competenceExpectations);
     const performance = detailRows.map((task) => {
       if (task.itemOf) return this.getExpectationHorizonItemPerformance(task);
+      if (task.summaryTask) return null;
       return includeExpectedPerformanceCompetences ? this.buildExpectationHorizonTaskPerformanceValue(
         "", this.getGradeTestTaskAssignedCompetenceTexts(task, competenceExpectations)
       ) : null;
     });
     const taskColumns = this.buildExpectationHorizonTaskTemplateColumnReplacements(
-      values.testTasks, values.expectationHorizonTemplateFile, { includeItemText: false }
+      values.testTasks, values.expectationHorizonTemplateFile, { includeItemText: false, rows: detailRows }
     );
     const maxBeSum = calculateGradeTestMaxBeSum(values.testTasks);
     const percentBoundaryReplacement = this.buildExpectationHorizonPercentBoundaryReplacement({
@@ -21862,8 +21891,8 @@ class GradesApp {
         deficitFollowUpTaskNumbers
       );
       const be2ColumnValues = detailRows.map((task) => {
-        if (!task.items?.length) return Object.hasOwn(scores, task.id) ? formatGradeBeValue(scores[task.id]) : "";
-        const summary = calculateGradeTaskScoreSummary([task], scores);
+        if (!task.summaryTask && !task.items?.length) return Object.hasOwn(scores, task.id) ? formatGradeBeValue(scores[task.id]) : "";
+        const summary = calculateGradeTaskScoreSummary([task.summaryTask || task], scores);
         return summary.earnedSum === null ? "" : `${formatGradeBeValue(summary.earnedSum)}${summary.incomplete ? " …" : ""}`;
       });
       const ratioState = calculateGradeTestRatio(values.testTasks, scores);
@@ -25904,13 +25933,13 @@ class GradesApp {
     if (draft) {
       const oldIds = getGradeTestDetailRows(draft.testTasks).map((task) => task.id);
       const nextIds = getGradeTestDetailRows(normalizedTasks).map((task) => task.id);
-      const validRowIds = new Set(nextIds);
       const validTaskIds = new Set(getGradeTestScoringTasks(normalizedTasks).map((task) => task.id));
       let template = draft.expectationHorizonTemplateFile;
       if (JSON.stringify(oldIds) !== JSON.stringify(nextIds)) {
         const source = template || this.expectationHorizonStoredTemplate;
         if (source?.bytes?.length) {
           const remap = options.taskIdRemap || new Map();
+          const validRowIds = new Set(this.getExpectationHorizonRows(normalizedTasks, source.taskRowIds).map((task) => task.id));
           template = normalizeGradeAssessmentExpectationHorizonTemplateFile({
             ...source,
             taskRowIds: (source.taskRowIds || getGradeTestTaskUnits(draft.testTasks).map((task) => task.id)).map((id) => {

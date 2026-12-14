@@ -4,6 +4,7 @@ import {
   cleanExpectationHorizonLatexTask,
   extractExpectationHorizonLatexFormalData,
   findExpectationHorizonLatexItemLists,
+  inspectExpectationHorizonLatexSubTasks,
   splitExpectationHorizonLatexSubTasks,
   stripExpectationHorizonLatexComments,
 } from '../src/modules/grades/expectation-horizon-latex.js';
@@ -53,16 +54,28 @@ test('only task-level commands split LaTeX into scoring subtasks', () => {
     '\\end{tasks} Schluss.',
     '\\task Dritter Teil.',
   ].join('\n'));
-  const parts = splitExpectationHorizonLatexSubTasks(source);
+  const { introduction, parts } = inspectExpectationHorizonLatexSubTasks(source);
   assert.equal(parts.length, 3);
-  assert.match(parts[0], /20\\%/);
+  assert.equal(introduction.trim(), 'Einleitung: 20\\% von $x$.');
   assert.match(parts[0], /\\task Lösungsliste/);
-  assert.doesNotMatch(parts[0], /Kommentar|Eigenes Label|\\begin\{tasks\}\(2\)/);
+  assert.doesNotMatch(parts[0], /Einleitung|Kommentar|Eigenes Label|\\begin\{tasks\}\(2\)/);
   assert.match(parts[1], /\\\(f\(x\)\\\)/);
   assert.match(parts[1], /\\task Weitere Lösung.*Schluss\./s);
   assert.equal(parts[2].trim(), 'Dritter Teil.');
   assert.deepEqual(splitExpectationHorizonLatexSubTasks('Nur \\lsg{\\task Lösung}.'), []);
   assert.deepEqual(splitExpectationHorizonLatexSubTasks('Ausdruck $\\task$ und \\\\task.'), []);
+});
+
+test('a shared introduction keeps item lists in their original subtask', () => {
+  const source = String.raw`\begin{itemize}\item Gemeinsamer Hinweis\end{itemize}
+\begin{tasks}(2)
+\task Erster Teil. \begin{itemize}\item Erstes Kriterium\end{itemize}
+\task Zweiter Teil. \begin{itemize}\item Zweites Kriterium\end{itemize}
+\end{tasks}`;
+  const { introduction, parts, itemRanges } = inspectExpectationHorizonLatexSubTasks(source);
+  assert.match(introduction, /Gemeinsamer Hinweis/);
+  assert.deepEqual(parts.map((part, index) => findExpectationHorizonLatexItemLists(part, itemRanges[index])
+    .map(({ items }) => items.map((item) => item.trim()))), [[['Erstes Kriterium']], [['Zweites Kriterium']]]);
 });
 
 test('lsg command is removed together with nested arguments when solutions are off', () => {

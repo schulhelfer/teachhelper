@@ -245,6 +245,7 @@ test('LaTeX-Zeilenumbrüche und Lösungen erscheinen als eigene Absätze im EWH'
   await t.test('mit Lösungen', async () => {
     const result = await evaluate(importLatexIntoTemplate, { latex, includeSolutions: true });
     assert.equal(result.imported, true, result.status.message);
+    assert.deepEqual(result.rows.map(({ label }) => label), ['(1)', '(1a)', '(1b)']);
     assert.deepEqual(result.rows.flatMap((row) => row.paragraphs), [
       { text: 'Erste Zeile', italic: true, bullet: null },
       { text: 'zweite Zeile', italic: true, bullet: null },
@@ -283,11 +284,11 @@ test('LaTeX-Zeilenumbrüche und Lösungen erscheinen als eigene Absätze im EWH'
 test('Nachgestellte LaTeX-Lösungslisten werden den passenden EWH-Zeilen zugeordnet', { timeout: 60000 }, async (t) => {
   const evaluate = await openDomBrowser(t);
   const tasks = [
-    '\\begin{Aufgabe}[BE: 10]',
-    'Gemeinsame Einleitung.',
-    '\\begin{tasks}',
-    '\\task Frage A. \\lsg{Hinweis zu A.}',
-    '\\task Frage B.',
+    '\\begin{Aufgabe}[BE: 2+2=4]',
+    'Ein Versuch läuft. \\textbf{Nenne} die Beobachtungen:',
+    '\\begin{tasks}(2)',
+    '\\task Frage A.\\\\ Messwert: \\luecke{Zwei}. \\lsg{Hinweis zu A.}',
+    '\\task Frage B.\\\\ Messwert: \\luecke{Drei}.',
     '\\end{tasks}',
   ];
   const answers = [
@@ -299,10 +300,14 @@ test('Nachgestellte LaTeX-Lösungslisten werden den passenden EWH-Zeilen zugeord
   );
   const expectedRows = [
     {
+      label: '(1)', formulas: [],
+      paragraphs: [{ text: 'Ein Versuch läuft. Nenne die Beobachtungen:', italic: true, bullet: null }],
+    },
+    {
       label: '(1a)', formulas: [],
       paragraphs: [
-        { text: 'Gemeinsame Einleitung.', italic: true, bullet: null },
         { text: 'Frage A.', italic: true, bullet: null },
+        { text: 'Messwert: Zwei.', italic: true, bullet: null },
         { text: 'Hinweis zu A.', italic: false, bullet: null },
         { text: 'Lösung A.', italic: false, bullet: '-' },
         { text: 'Ergänzung zu A.', italic: false, bullet: '-' },
@@ -312,6 +317,7 @@ test('Nachgestellte LaTeX-Lösungslisten werden den passenden EWH-Zeilen zugeord
       label: '(1b)', formulas: ['x'],
       paragraphs: [
         { text: 'Frage B.', italic: true, bullet: null },
+        { text: 'Messwert: Drei.', italic: true, bullet: null },
         { text: 'Lösung B mit .', italic: false, bullet: '-' },
       ],
     },
@@ -336,8 +342,9 @@ test('Nachgestellte LaTeX-Lösungslisten werden den passenden EWH-Zeilen zugeord
     const result = await evaluate(importLatexIntoTemplate, { latex, includeSolutions: false });
     assert.equal(result.imported, true, result.status.message);
     assert.deepEqual(result.rows.map((row) => [row.label, row.paragraphs.map((paragraph) => paragraph.text)]), [
-      ['(1a)', ['Gemeinsame Einleitung.', 'Frage A.']],
-      ['(1b)', ['Frage B.']],
+      ['(1)', ['Ein Versuch läuft. Nenne die Beobachtungen:']],
+      ['(1a)', ['Frage A.', 'Messwert: .']],
+      ['(1b)', ['Frage B.', 'Messwert: .']],
     ]);
   });
 });

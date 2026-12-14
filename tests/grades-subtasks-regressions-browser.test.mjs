@@ -307,7 +307,7 @@ test('LaTeX subtasks keep the BE table and the personalized EWH in sync', { time
     const doc = new DOMParser().parseFromString(new TextDecoder().decode(documentXml.data), 'application/xml');
     const namespace = doc.documentElement.namespaceURI;
     const table = doc.getElementsByTagNameNS(namespace, 'tbl')[0];
-    const cRow = table.getElementsByTagNameNS(namespace, 'tr')[4];
+    const cRow = [...table.getElementsByTagNameNS(namespace, 'tr')].find((row) => row.textContent.startsWith('(2c)'));
     const cAlignment = [...cRow.getElementsByTagNameNS(namespace, 'tc')].map((cell) => (
       cell.getElementsByTagNameNS(namespace, 'jc')[0]?.getAttributeNS(namespace, 'val') ?? null
     ));
@@ -347,15 +347,17 @@ test('LaTeX subtasks keep the BE table and the personalized EWH in sync', { time
   assert.deepEqual(result.cAlignment, ['center', null, 'center', 'center', 'center']);
   assert.deepEqual(result.templateRows.slice(1, -1), [
     ['(1)', 'Einfache Aufgabe', '', '4', ''],
-    ['(2a)', 'Gemeinsamer KontextTeil A', 'II', '', ''],
+    ['(2)', 'Gemeinsamer Kontext', '', '', ''],
+    ['(2a)', 'Teil A', 'II', '', ''],
     ['(2b)', 'Teil B', '', '', ''],
     ['(2c)', 'Teil CGemeinsamer Schluss', '', '', ''],
     ['(3)', '', '', '4', ''],
   ]);
   assert.ok(result.scoresCommitted && result.reimport.accepted && result.ewhOnly.accepted && result.stableIds);
   assert.deepEqual(result.finalScores, result.scoresBeforeReimport);
+  assert.equal(result.personalizedRows[2][1], 'Gemeinsamer Kontext');
   assert.deepEqual(result.personalizedRows.slice(1, -1).map((row) => [row[0], row[3], row[4]]), [
-    ['(1)', '4', '3'], ['(2a)', '2', '1'], ['(2b)', '3', '2'], ['(2c)', '5', '4'], ['(3)', '4', '2'],
+    ['(1)', '4', '3'], ['(2)', '10', '7'], ['(2a)', '2', '1'], ['(2b)', '3', '2'], ['(2c)', '5', '4'], ['(3)', '4', '2'],
   ]);
   assert.deepEqual(result.personalizedRows.at(-1).slice(3), ['18', '12']);
 });
@@ -384,9 +386,10 @@ test('LaTeX BE distributions fill subtask maxima and reach the EWH', { timeout: 
       expectationHorizonIncludePercentBoundaries: false,
       downloadBytes: (bytes) => downloads.push(bytes),
     });
-    const importDistribution = async (distribution, taskCount) => {
+    const importDistribution = async (distribution, taskCount, introduction = '') => {
       const source = [
         '\\begin{Aufgabe}[BE: ' + distribution + ']',
+        introduction,
         '\\begin{tasks}',
         ...Array.from({ length: taskCount }, (_, index) => '\\task Teil ' + (index + 1)),
         '\\end{tasks}',
@@ -436,10 +439,39 @@ test('LaTeX BE distributions fill subtask maxima and reach the EWH', { timeout: 
     const wrongCount = await importDistribution('2+3+4=9', 2);
     const malformed = await importDistribution('2+=2', 2);
     const exceedsMaximum = await importDistribution('1+3=4', 2);
+
+    reset([{ id: 'group' }], {}, originalTemplate);
+    const firstImport = await importDistribution('2+2=4', 2, 'Werte die Messungen aus.');
+    if (!firstImport.accepted) throw new Error(firstImport.status.message);
+    const [first, second] = getParts();
+    const summaryTemplate = await readTemplate();
+    const exportDocument = async () => {
+      const previousDownloads = downloads.length;
+      await app.generateExpectationHorizons();
+      if (downloads.length === previousDownloads) throw new Error(statuses.at(-1).message);
+      const archive = await prepareDocxTemplate(downloads.at(-1));
+      return readEwhDocx(archive.entries.find((entry) => entry.name.endsWith('.docx')).data);
+    };
+    input(first.id).value = '1';
+    const { rows: partialRows } = await exportDocument();
+    input(second.id).value = '2';
+    app.commitVisibleGradeInputs({ requireTestTaskValues: true });
+    const repeatedImport = await importDistribution('2+2=4', 2, 'Werte die Messungen aus.');
+    if (!repeatedImport.accepted) throw new Error(repeatedImport.status.message);
+    app.loadTemporaryExpectationHorizonTemplateFile({ draft: app.gradesEntryDraft });
+    const completeDocument = await exportDocument();
+    const withoutIntroduction = await importDistribution('2+2=4', 2);
+    if (!withoutIntroduction.accepted) throw new Error(withoutIntroduction.status.message);
+    const rowsWithoutIntroduction = (await readTemplate()).rows;
+    const restoredIntroduction = await importDistribution('2+2=4', 2, 'Werte die Messungen aus.');
+    if (!restoredIntroduction.accepted) throw new Error(restoredIntroduction.status.message);
+    if (!app.mergeGradeTestSubTasks('group')) throw new Error('Teilaufgaben konnten nicht zusammengeführt werden');
+    const mergedTemplate = await readTemplate();
     return {
       fullMaxima, fullTemplate, personalized, ewhOnly, ewhOnlyMaxima, ewhOnlyTemplate,
       halfImport, halfMaxima, halfTemplate, reimport, preservedScores, stableIds,
-      wrongTotal, wrongCount, malformed, exceedsMaximum,
+      wrongTotal, wrongCount, malformed, exceedsMaximum, summaryTemplate, partialRows, completeDocument, rowsWithoutIntroduction,
+      mergedTemplate,
     };
   });
   const expectedMaxima = ['2', '2', '2', '2', '3', '3', '3', '3', '4', '4', '4'];
@@ -459,6 +491,25 @@ test('LaTeX BE distributions fill subtask maxima and reach the EWH', { timeout: 
   assert.match(result.reimport.status.message, /keine Ergänzung nötig/);
   assert.deepEqual(result.stableIds, ['a', 'b']);
   assert.deepEqual(result.preservedScores, { a: 2, b: 2 });
+  assert.deepEqual(result.summaryTemplate.rows.slice(1, -1), [
+    ['(1)', 'Werte die Messungen aus.', '', '4', ''],
+    ['(1a)', 'Teil 1', '', '2', ''],
+    ['(1b)', 'Teil 2', '', '2', ''],
+  ]);
+  assert.deepEqual(result.partialRows[1], ['(1)', 'Werte die Messungen aus.', '', '4', '1 …']);
+  assert.deepEqual(result.completeDocument.rows.slice(1, -1), [
+    ['(1)', 'Werte die Messungen aus.', '', '4', '3'],
+    ['(1a)', 'Teil 1', '', '2', '1'],
+    ['(1b)', 'Teil 2', '', '2', '2'],
+  ]);
+  assert.deepEqual(result.completeDocument.rows.at(-1).slice(3), ['4', '3']);
+  for (const document of [result.summaryTemplate, result.completeDocument]) {
+    assert.deepEqual(document.rowLayouts.slice(1, -1).map(({ fills }) => fills), [
+      Array(5).fill('D9D9D9'), Array(5).fill(null), Array(5).fill(null),
+    ]);
+  }
+  assert.deepEqual(result.rowsWithoutIntroduction.slice(1, -1).map((row) => row[0]), ['(1a)', '(1b)']);
+  assert.deepEqual(result.mergedTemplate.rowLayouts[1].fills, Array(5).fill(null));
   for (const [failure, message] of [
     [result.wrongTotal, /Aufgabe 1 ergeben 5 BE.*6 BE/],
     [result.wrongCount, /Aufgabe 1.*Summanden \(3\).*Teilaufgaben \(2\)/],
