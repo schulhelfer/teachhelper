@@ -2,7 +2,10 @@ import { assertFileSizeAtMost, FILE_LIMITS, readFileArrayBufferWithTimeout } fro
 import { dataTransferHasFiles, isCsvFile } from '../../shared/file-io.js';
 import { NACHSCHREIBER_DEFAULT_SENDER_SETTING } from '../../shared/school-data/defaults.js';
 import { WORKSPACE_STATE_EVENT } from '../../shared/school-data/messages.js';
-import { NACHSCHREIBER_DRAFT_SETTING, normalizeNachschreiberDraft, normalizeNachschreiberSenderName } from '../../shared/school-data/nachschreiber-draft.js';
+import {
+  NACHSCHREIBER_DRAFT_SETTING, NACHSCHREIBER_SOURCE_AGE_SETTING, isNachschreiberSourceOutdated, localCalendarDate,
+  normalizeNachschreiberDraft, normalizeNachschreiberSenderName, normalizeNachschreiberSourceAgeLimits,
+} from '../../shared/school-data/nachschreiber-draft.js';
 import { mountDateCalendar } from './date-calendar.js';
 import { readPdfExamSchedule } from './pdf-schedule.js';
 import { getUsableLessonTimes, mergeExamSchedules, parseExamSchedule, rankExamSuggestions, WEEKLY_EXAM_WARNING_THRESHOLD } from './schedule.js';
@@ -72,17 +75,29 @@ function buildStudentNotice(date, { teacher, makeupLessons, fullyCoveredByFreePe
   const greeting = students
     .map(({ name }, index) => `${index === 0 ? 'Hallo' : 'hallo'} ${name || (multiple ? `[Prüflingsname ${index + 1}]` : '[Prüflingsname]')}`)
     .join(', ');
+  const registration = multiple
+    ? 'Für das Nachschreiben Eurer versäumten schriftlichen Arbeiten habe ich Euch'
+    : 'Für das Nachschreiben Deiner versäumten schriftlichen Arbeit habe ich Dich';
+  const instructions = multiple
+    ? 'Ihr erhaltet dort Eure Arbeiten und schreibt sie unter der Aufsicht der Lehrkraft nach.'
+    : 'Du erhältst dort Deine Arbeit und schreibst diese unter der Aufsicht der Lehrkraft nach.';
   const paragraphs = [
     `${greeting},`,
-    'hoffentlich geht es Dir bald wieder besser!',
-    `Für das Nachschreiben Deiner versäumten schriftlichen Arbeit habe ich Dich für einen Termin angemeldet, an dem die Lehrkraft ${teacherLastName} bereits eine schriftliche Arbeit in einer anderen Lerngruppe durchführt. Du erhältst dort Deine Arbeit und schreibst diese unter der Aufsicht der Lehrkraft nach.`,
+    multiple ? 'hoffentlich geht es Euch bald wieder besser!' : 'hoffentlich geht es Dir bald wieder besser!',
+    `${registration} für einen Termin angemeldet, an dem die Lehrkraft ${teacherLastName} bereits eine schriftliche Arbeit in einer anderen Lerngruppe durchführt. ${instructions}`,
   ];
   if (!fullyCoveredByFreePeriods) {
-    paragraphs.push('Die Lehrkraft, bei der Du zu diesem Zeitpunkt regulär Unterricht hättest, habe ich bereits informiert. Dennoch würde ich Dich bitten, sie auch selbst über Deinen Nachschreibtermin in Kenntnis zu setzen.');
+    paragraphs.push(multiple
+      ? 'Die Lehrkräfte, bei denen Ihr zu diesem Zeitpunkt regulär Unterricht hättet, habe ich bereits informiert. Dennoch würde ich Euch bitten, Eure jeweiligen Lehrkräfte auch selbst über Euren Nachschreibtermin in Kenntnis zu setzen.'
+      : 'Die Lehrkraft, bei der Du zu diesem Zeitpunkt regulär Unterricht hättest, habe ich bereits informiert. Dennoch würde ich Dich bitten, sie auch selbst über Deinen Nachschreibtermin in Kenntnis zu setzen.');
   }
+  const appointment = multiple ? 'Euer Nachschreibtermin' : 'Dein Nachschreibtermin';
+  const excuse = 'in der Sekundarstufe I (Jahrgänge 5–10) eine schriftliche Entschuldigung bzw. in der Sekundarstufe II (Jahrgänge 11–13) eine ärztliche Bescheinigung';
   paragraphs.push(
-    `Dein Nachschreibtermin:\n\n- Datum: ${date}\n- Raum: [XXX]\n- Zeit: ${lesson}`,
-    'Bitte denk daran, dass Du in der Sekundarstufe I (Jahrgänge 5–10) eine schriftliche Entschuldigung bzw. in der Sekundarstufe II (Jahrgänge 11–13) eine ärztliche Bescheinigung vorlegen musst, um nachschreiben zu können.',
+    `${appointment}:\n\n- Datum: ${date}\n- Raum: [XXX]\n- Zeit: ${lesson}`,
+    multiple
+      ? `Bitte denkt daran, dass Ihr ${excuse} vorlegen müsst, um nachschreiben zu können.`
+      : `Bitte denk daran, dass Du ${excuse} vorlegen musst, um nachschreiben zu können.`,
     `Viele Grüße\n${signature}`,
   );
   return paragraphs.join('\n\n');
@@ -96,6 +111,7 @@ export function mountNachschreiber(root, { sidebar, getLessonTimes = () => [], g
   const upload = sidebar.querySelector('#nachschreiber-drop-zone');
   const importStatus = sidebar.querySelector('#nachschreiber-csv-status');
   const sourceList = sidebar.querySelector('#nachschreiber-file-list');
+  const updateFileInput = sidebar.querySelector('#nachschreiber-update-file');
   const importErrors = sidebar.querySelector('#nachschreiber-file-errors');
   const iservPrefix = sidebar.querySelector('#nachschreiber-iserv-prefix');
   const iservLink = sidebar.querySelector('#nachschreiber-iserv-link');
@@ -125,6 +141,9 @@ export function mountNachschreiber(root, { sidebar, getLessonTimes = () => [], g
   const settingsForm = settingsDialog.querySelector('form');
   const defaultSenderFirstName = settingsDialog.querySelector('#nachschreiber-default-sender-first-name');
   const defaultSenderLastName = settingsDialog.querySelector('#nachschreiber-default-sender-last-name');
+  const csvAgeDays = settingsDialog.querySelector('#nachschreiber-csv-age-days');
+  const pdfAgeMonths = settingsDialog.querySelector('#nachschreiber-pdf-age-months');
+  const sourceAgeStatus = root.querySelector('#nachschreiber-source-age-status');
   const settingsDatabaseHint = settingsDialog.querySelector('#nachschreiber-settings-database-hint');
   const settingsError = settingsDialog.querySelector('#nachschreiber-settings-error');
   const settingsCancel = settingsDialog.querySelector('#nachschreiber-settings-cancel');
@@ -151,9 +170,11 @@ export function mountNachschreiber(root, { sidebar, getLessonTimes = () => [], g
   let exams = [];
   let hasPdfTimingNotes = false;
   let importController = null;
+  let updateSourceRow = null;
+  let sourceAgeTimer = 0;
   let noticeCopyId = 0;
   let noticeSelection = null;
-  let savingSenderSettings = false;
+  let savingSettings = false;
   let currentResult = null;
   let draftContext = null;
   let draftTimer = 0;
@@ -168,6 +189,7 @@ export function mountNachschreiber(root, { sidebar, getLessonTimes = () => [], g
   function readDraft() {
     return {
       students: readStudents(), freePeriods: readFreePeriods(), result: currentResult,
+      examSources: [...examSources.values()],
       duration: duration.value, startDate: startDate.value, endDate: endDate.value,
       iservPrefix: iservPrefix.value, sender: readSenderName(),
     };
@@ -218,6 +240,8 @@ export function mountNachschreiber(root, { sidebar, getLessonTimes = () => [], g
       closeDateCalendar();
       if (noticeDialog.open) closeNoticeDialog();
       clearExamSources();
+      for (const source of draft?.examSources || []) addExamSource(source);
+      refreshExamSources();
       periodRows.clear();
       periodList.replaceChildren();
       periodList.hidden = true;
@@ -231,8 +255,8 @@ export function mountNachschreiber(root, { sidebar, getLessonTimes = () => [], g
       startDate.value = draft?.startDate ?? '';
       endDate.value = draft?.endDate ?? '';
       iservPrefix.value = draft?.iservPrefix ?? '';
-      senderFirstName.value = draft?.sender.firstName ?? '';
-      senderLastName.value = draft?.sender.lastName ?? '';
+      senderFirstName.value = draft?.sender?.firstName ?? '';
+      senderLastName.value = draft?.sender?.lastName ?? '';
       refreshSenderPlaceholders();
       updateDateBounds();
       updateIservLink();
@@ -268,6 +292,7 @@ export function mountNachschreiber(root, { sidebar, getLessonTimes = () => [], g
       setDraft(normalizeNachschreiberDraft(saved));
     }
     refreshLessonTimes();
+    renderSourceAgeWarnings();
     if (draftPending && !draftTimer) persistDraft();
     renderDraftControls(workspace?.operations?.getNachschreiberWorkSession?.());
   }
@@ -302,11 +327,15 @@ export function mountNachschreiber(root, { sidebar, getLessonTimes = () => [], g
     return normalizeNachschreiberSenderName({ firstName: senderFirstName.value, lastName: senderLastName.value });
   }
 
-  function canEditSenderSettings(workspace) {
+  function readSourceAgeLimits(workspace = getWorkspace()) {
+    return normalizeNachschreiberSourceAgeLimits(workspace?.data?.getSetting?.(NACHSCHREIBER_SOURCE_AGE_SETTING));
+  }
+
+  function canEditSettings(workspace) {
     return Boolean(workspace?.isReady?.()
       && workspace.operations?.hasShellDatabaseConnection?.()
       && typeof workspace.data?.getSetting === 'function'
-      && typeof workspace.operations.saveNachschreiberDefaultSenderName === 'function');
+      && typeof workspace.operations.saveNachschreiberSettings === 'function');
   }
 
   function refreshSenderPlaceholders(workspace = getWorkspace()) {
@@ -319,20 +348,25 @@ export function mountNachschreiber(root, { sidebar, getLessonTimes = () => [], g
 
   function refreshSenderSettings(workspace = getWorkspace()) {
     refreshSenderPlaceholders(workspace);
-    const canEdit = canEditSenderSettings(workspace);
+    const canEdit = canEditSettings(workspace);
     settingsDatabaseHint.hidden = canEdit;
-    const disabled = !canEdit || savingSenderSettings;
+    const disabled = !canEdit || savingSettings;
     defaultSenderFirstName.disabled = disabled;
     defaultSenderLastName.disabled = disabled;
+    csvAgeDays.disabled = disabled;
+    pdfAgeMonths.disabled = disabled;
     settingsSave.disabled = disabled;
-    settingsCancel.disabled = savingSenderSettings;
+    settingsCancel.disabled = savingSettings;
   }
 
-  function openSenderSettings() {
+  function openSettings() {
     const workspace = getWorkspace();
     const { firstName, lastName } = readDefaultSenderName(workspace);
     defaultSenderFirstName.value = firstName;
     defaultSenderLastName.value = lastName;
+    const { csvDays, pdfMonths } = readSourceAgeLimits(workspace);
+    csvAgeDays.value = csvDays;
+    pdfAgeMonths.value = pdfMonths;
     const persistence = workspace?.getSnapshot?.()?.persistence;
     settingsError.textContent = persistence?.statusError ? persistence.statusText : '';
     settingsError.hidden = !settingsError.textContent;
@@ -341,31 +375,38 @@ export function mountNachschreiber(root, { sidebar, getLessonTimes = () => [], g
     settingsDialog.showModal();
   }
 
-  async function saveSenderSettings(event) {
+  async function saveSettings(event) {
     event.preventDefault();
     const workspace = getWorkspace();
-    if (savingSenderSettings || !canEditSenderSettings(workspace)) return;
+    if (savingSettings || !canEditSettings(workspace) || !settingsForm.reportValidity()) return;
+    const context = draftContext;
     const name = normalizeNachschreiberSenderName({ firstName: defaultSenderFirstName.value, lastName: defaultSenderLastName.value });
     const previousName = readDefaultSenderName(workspace);
-    const changed = name.firstName !== previousName.firstName || name.lastName !== previousName.lastName;
+    const sourceAgeLimits = { csvDays: csvAgeDays.valueAsNumber, pdfMonths: pdfAgeMonths.valueAsNumber };
+    const previousLimits = readSourceAgeLimits(workspace);
+    const changed = name.firstName !== previousName.firstName || name.lastName !== previousName.lastName
+      || sourceAgeLimits.csvDays !== previousLimits.csvDays || sourceAgeLimits.pdfMonths !== previousLimits.pdfMonths;
     if (!changed && settingsError.hidden) {
       settingsDialog.close();
       return;
     }
-    savingSenderSettings = true;
+    savingSettings = true;
     settingsError.hidden = true;
     refreshSenderSettings(workspace);
     try {
-      if (!await workspace.operations.saveNachschreiberDefaultSenderName(name)) {
+      if (!await workspace.operations.saveNachschreiberSettings({ sender: name, sourceAgeLimits })) {
         throw new Error('Die Datenbankdatei konnte nicht gespeichert werden.');
       }
-      settingsDialog.close();
+      if (draftContext === context) settingsDialog.close();
     } catch (error) {
-      settingsError.textContent = error?.message || 'Die Datenbankdatei konnte nicht gespeichert werden.';
-      settingsError.hidden = false;
+      if (draftContext === context) {
+        settingsError.textContent = error?.message || 'Die Datenbankdatei konnte nicht gespeichert werden.';
+        settingsError.hidden = false;
+      }
     } finally {
-      savingSenderSettings = false;
+      savingSettings = false;
       refreshSenderSettings();
+      renderSourceAgeWarnings();
     }
   }
 
@@ -416,6 +457,7 @@ export function mountNachschreiber(root, { sidebar, getLessonTimes = () => [], g
   function clearResults() {
     currentResult = null;
     renderResultStatus();
+    sourceAgeStatus.hidden = true;
     resultRows.replaceChildren();
     results.hidden = true;
     ownExamCount.textContent = ownExamCountLabel;
@@ -715,11 +757,37 @@ export function mountNachschreiber(root, { sidebar, getLessonTimes = () => [], g
 
   function refreshExamSources() {
     const sources = [...examSources.values()];
-    exams = mergeExamSchedules(sources.map((source) => source.exams));
+    exams = mergeExamSchedules(sources.map(({ exams, fileName }) => exams.map((exam) => ({ ...exam, fileName }))));
     hasPdfTimingNotes = sources.some((source) => source.hasTimingNotes);
     sourceList.hidden = sources.length === 0;
     clearResults();
     renderImportStatus();
+    renderSourceAgeWarnings();
+  }
+
+  function renderSourceAgeWarnings() {
+    const limits = readSourceAgeLimits();
+    const today = localCalendarDate();
+    const outdated = [];
+    for (const [row, source] of examSources) {
+      const warning = row.querySelector('.nachschreiber-file-age');
+      const isOutdated = isNachschreiberSourceOutdated(source, limits, today);
+      warning.hidden = !isOutdated;
+      if (isOutdated) outdated.push(source.fileName);
+    }
+    const message = outdated.length
+      ? `Zum Aktualisieren der Terminvorschläge bitte diese älteren Klausurenpläne prüfen: ${germanListFormat.format(outdated)}.`
+      : '';
+    if (sourceAgeStatus.textContent !== message) sourceAgeStatus.textContent = message;
+    sourceAgeStatus.hidden = !currentResult || !message;
+  }
+
+  function refreshSourceAgeAtMidnight() {
+    view.clearTimeout(sourceAgeTimer);
+    renderSourceAgeWarnings();
+    const now = new Date();
+    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+    sourceAgeTimer = view.setTimeout(refreshSourceAgeAtMidnight, midnight - now);
   }
 
   function clearExamSources() {
@@ -728,46 +796,57 @@ export function mountNachschreiber(root, { sidebar, getLessonTimes = () => [], g
     pendingFiles.length = 0;
     examSources.clear();
     fileInput.value = '';
+    updateFileInput.value = '';
+    updateSourceRow = null;
     upload.classList.remove('drag-over-file');
     sourceList.replaceChildren();
     importErrors.replaceChildren();
     importErrors.hidden = true;
-    refreshExamSources();
   }
 
-  function addExamSource(fileName, source) {
-    const row = doc.createElement('li');
+  function addExamSource(source, replacementRow = null) {
+    const { fileName, importedOn } = source;
+    const row = replacementRow || doc.createElement('li');
+    const details = doc.createElement('div');
+    details.className = 'nachschreiber-file-details';
     const name = doc.createElement('span');
     name.className = 'nachschreiber-file-name';
     name.textContent = fileName;
     name.title = fileName;
+    const warning = doc.createElement('span');
+    warning.className = 'nachschreiber-file-age nachschreiber-source-age';
+    warning.textContent = `Älterer Klausurenplan · importiert am ${importedOn.split('-').reverse().join('.')}`;
+    warning.hidden = true;
+    details.append(name, warning);
+    const update = doc.createElement('button');
+    update.className = 'ghost nachschreiber-file-update';
+    update.type = 'button';
+    update.textContent = 'Aktualisieren';
+    update.setAttribute('aria-label', `${fileName} aktualisieren`);
     const remove = doc.createElement('button');
     remove.className = 'danger-action app-action-icon nachschreiber-file-remove';
     remove.type = 'button';
     remove.textContent = '🗑️';
     remove.setAttribute('aria-label', `${fileName} entfernen`);
     remove.title = 'Datei entfernen';
-    row.append(name, remove);
-    sourceList.append(row);
-    examSources.set(row, {
-      ...source,
-      exams: source.exams.map((exam) => ({ ...exam, fileName })),
-    });
-    refreshExamSources();
+    const restoreFocus = row.contains(doc.activeElement);
+    row.replaceChildren(details, update, remove);
+    if (!replacementRow) sourceList.append(row);
+    examSources.set(row, source);
+    if (restoreFocus) update.focus();
   }
 
-  async function readExamSource(file, signal) {
-    if (/\.pdf$/i.test(file.name)) return readPdfExamSchedule(file, { signal });
-    if (!isCsvFile(file)) throw new Error('Wähle eine CSV- oder PDF-Datei.');
+  async function readExamSource(file, type, signal) {
+    if (type === 'pdf') return readPdfExamSchedule(file, { signal });
     assertFileSizeAtMost(file, FILE_LIMITS.CSV_BYTES, 'CSV-Datei');
     const buffer = await readFileArrayBufferWithTimeout(file, { signal });
     signal.throwIfAborted();
     return { exams: parseExamSchedule(decodeCsv(buffer)), hasTimingNotes: false };
   }
 
-  async function importFiles(files) {
+  async function importFiles(files, replacementRow = null) {
     if (!files.length) return;
-    for (const file of files) pendingFiles.push(file);
+    for (const file of files) pendingFiles.push({ file, replacementRow });
     if (importController) return;
     const batch = new AbortController();
     const { signal } = batch;
@@ -778,12 +857,21 @@ export function mountNachschreiber(root, { sidebar, getLessonTimes = () => [], g
 
     try {
       while (pendingFiles.length && !signal.aborted) {
-        const file = pendingFiles.shift();
+        const { file, replacementRow } = pendingFiles.shift();
+        const previousSource = examSources.get(replacementRow);
+        if (replacementRow && !previousSource) continue;
         const fileName = file.name || 'Klausurenplan';
         try {
-          const source = await readExamSource(file, signal);
+          const type = /\.pdf$/i.test(file.name) ? 'pdf' : isCsvFile(file) ? 'csv' : '';
+          if (previousSource && type !== previousSource.type) {
+            throw new Error(`Wähle zum Aktualisieren eine ${previousSource.type.toUpperCase()}-Datei.`);
+          }
+          if (!type) throw new Error('Wähle eine CSV- oder PDF-Datei.');
+          const source = await readExamSource(file, type, signal);
           signal.throwIfAborted();
-          addExamSource(fileName, source);
+          if (replacementRow && !examSources.has(replacementRow)) continue;
+          addExamSource({ ...source, type, fileName, importedOn: localCalendarDate() }, replacementRow);
+          refreshExamSources();
         } catch (error) {
           if (signal.aborted) return;
           const item = doc.createElement('li');
@@ -874,13 +962,14 @@ export function mountNachschreiber(root, { sidebar, getLessonTimes = () => [], g
     const emptyMessage = rows.length === 0 ? 'Im gewählten Zeitraum gibt es keine passenden Termine.' : '';
     const rasterMessage = missingPdfLessonTimes ? 'Für einige PDF-Stunden fehlen passende Unterrichtszeiten. Prüfe die Uhrzeiten in der Planung.' : '';
     renderResultStatus(emptyMessage, rasterMessage);
+    renderSourceAgeWarnings();
   }
 
-  settingsTrigger.addEventListener('click', openSenderSettings, { signal });
-  settingsForm.addEventListener('submit', saveSenderSettings, { signal });
+  settingsTrigger.addEventListener('click', openSettings, { signal });
+  settingsForm.addEventListener('submit', saveSettings, { signal });
   settingsCancel.addEventListener('click', () => settingsDialog.close(), { signal });
   settingsDialog.addEventListener('cancel', (event) => {
-    if (savingSenderSettings) event.preventDefault();
+    if (savingSettings) event.preventDefault();
   }, { signal });
   iservPrefix.addEventListener('input', () => {
     updateIservLink();
@@ -895,7 +984,7 @@ export function mountNachschreiber(root, { sidebar, getLessonTimes = () => [], g
   clear.addEventListener('click', () => clearDialog.showModal(), { signal });
   clearDialog.addEventListener('submit', (event) => {
     if (event.submitter?.value !== 'clear') return;
-    setDraft(null);
+    setDraft({ examSources: [...examSources.values()] });
     draftChanged();
   }, { signal });
   save.addEventListener('click', saveDraftManually, { signal });
@@ -903,6 +992,12 @@ export function mountNachschreiber(root, { sidebar, getLessonTimes = () => [], g
     if (fileInput.files.length) void importFiles(fileInput.files);
     fileInput.value = '';
   }, { signal });
+  updateFileInput.addEventListener('change', () => {
+    if (updateSourceRow && updateFileInput.files.length) void importFiles(updateFileInput.files, updateSourceRow);
+    updateFileInput.value = '';
+    updateSourceRow = null;
+  }, { signal });
+  updateFileInput.addEventListener('cancel', () => { updateSourceRow = null; }, { signal });
   for (const type of ['dragenter', 'dragover']) {
     upload.addEventListener(type, (event) => {
       if (!dataTransferHasFiles(event.dataTransfer)) return;
@@ -923,12 +1018,19 @@ export function mountNachschreiber(root, { sidebar, getLessonTimes = () => [], g
     void importFiles(event.dataTransfer.files);
   }, { signal });
   sourceList.addEventListener('click', (event) => {
+    const update = event.target.closest('.nachschreiber-file-update');
+    if (update) {
+      updateSourceRow = update.closest('li');
+      updateFileInput.accept = examSources.get(updateSourceRow).type === 'pdf' ? '.pdf,application/pdf' : '.csv,text/csv';
+      updateFileInput.click();
+      return;
+    }
     const row = event.target.closest('.nachschreiber-file-remove')?.closest('li');
     if (!examSources.delete(row)) return;
     const neighbor = row.nextElementSibling || row.previousElementSibling;
     row.remove();
     refreshExamSources();
-    (neighbor?.querySelector('button') || fileInput).focus();
+    (neighbor?.querySelector('.nachschreiber-file-remove') || fileInput).focus();
   }, { signal });
   addStudent.addEventListener('click', addStudentRow, { signal });
   studentList.addEventListener('click', (event) => {
@@ -998,13 +1100,17 @@ export function mountNachschreiber(root, { sidebar, getLessonTimes = () => [], g
     }
   }, { signal });
   form.addEventListener('submit', showSuggestions, { signal });
+  view.addEventListener('focus', refreshSourceAgeAtMidnight, { signal });
+  doc.addEventListener('visibilitychange', refreshSourceAgeAtMidnight, { signal });
   updateIservLink();
   renderImportStatus();
   refreshDraftWorkspace();
+  refreshSourceAgeAtMidnight();
 
   return () => {
     persistDraft();
     controller.abort();
+    view.clearTimeout(sourceAgeTimer);
     setDraft(null);
     if (clearDialog.open) clearDialog.close('cancel');
     if (settingsDialog.open) settingsDialog.close();

@@ -26,7 +26,7 @@ button.nachschreiber-settings-trigger {
   min-width: 0;
 }
 
-.nachschreiber-settings-dialog .dialog-form input[type='text'] {
+.nachschreiber-settings-dialog .dialog-form input:is([type='text'], [type='number']) {
   width: 100%;
 }
 
@@ -81,7 +81,7 @@ button.nachschreiber-settings-trigger {
 
 .nachschreiber-file-list > li {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 36px;
+  grid-template-columns: minmax(0, 1fr) auto 36px;
   align-items: center;
   gap: 8px;
 }
@@ -92,9 +92,20 @@ button.nachschreiber-settings-trigger {
 }
 
 .nachschreiber-file-name {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.nachschreiber-file-update {
+  font-size: inherit;
+}
+
+.nachschreiber-source-age {
+  color: var(--danger);
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 .nachschreiber-file-errors {

@@ -3,7 +3,7 @@ import { WorkspacePersistence, downloadBytes } from './workspace-persistence.js'
 import { GradeVault } from './grade-vault.js';
 import { CourseRepository } from './course-repository.js';
 import { NACHSCHREIBER_DEFAULT_SENDER_SETTING } from '../../shared/school-data/defaults.js';
-import { NACHSCHREIBER_DRAFT_SETTING, normalizeNachschreiberDraft, normalizeNachschreiberSenderName } from '../../shared/school-data/nachschreiber-draft.js';
+import { NACHSCHREIBER_DRAFT_SETTING, NACHSCHREIBER_SOURCE_AGE_SETTING, normalizeNachschreiberDraft, normalizeNachschreiberSenderName, normalizeNachschreiberSourceAgeLimits } from '../../shared/school-data/nachschreiber-draft.js';
 import {
   WORKSPACE_COMMAND_APPLY_SETTINGS,
   WORKSPACE_COMMAND_CREATE_COURSE,
@@ -970,17 +970,29 @@ export class WorkspaceRuntime {
     return true;
   }
 
-  async saveNachschreiberDefaultSenderName(value) {
-    if (!this.hasShellDatabaseConnection() || !this.isPersistenceReady()) return false;
-    const name = normalizeNachschreiberSenderName(value);
+  saveNachschreiberDefaultSenderName(sender) {
+    return this.saveNachschreiberSettings({ sender });
+  }
+
+  async saveNachschreiberSettings({ sender, sourceAgeLimits }) {
+    const session = this.getNachschreiberWorkSession();
+    if (!session?.ready) return false;
+    const name = normalizeNachschreiberSenderName(sender);
     const previousName = normalizeNachschreiberSenderName(this.store.getSetting(NACHSCHREIBER_DEFAULT_SENDER_SETTING));
+    const updates = {};
     const previousSave = this.lastQueuedSyncSave;
     if (previousName.firstName !== name.firstName || previousName.lastName !== name.lastName) {
-      this.store.setSetting(NACHSCHREIBER_DEFAULT_SENDER_SETTING, name);
+      updates[NACHSCHREIBER_DEFAULT_SENDER_SETTING] = name;
     }
-    if (this.isManualPersistenceMode()) {
-      return this.enqueueFileOperation(() => this.persistExplicitDatabaseSave());
+    if (sourceAgeLimits) {
+      const limits = normalizeNachschreiberSourceAgeLimits(sourceAgeLimits);
+      const previousLimits = normalizeNachschreiberSourceAgeLimits(this.store.getSetting(NACHSCHREIBER_SOURCE_AGE_SETTING));
+      if (limits.csvDays !== previousLimits.csvDays || limits.pdfMonths !== previousLimits.pdfMonths) {
+        updates[NACHSCHREIBER_SOURCE_AGE_SETTING] = limits;
+      }
     }
+    if (Object.keys(updates).length) this.store.setSettings(updates);
+    if (session.manual) return this.saveManualNachschreiberDraft(session.generation);
     if (this.lastQueuedSyncSave !== previousSave) return this.lastQueuedSyncSave;
     return this.enqueueConnectedFileSave('nachschreiber-settings-save');
   }

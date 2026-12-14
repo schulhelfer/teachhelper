@@ -1796,7 +1796,11 @@ export class WorkspaceStore {
   }
 
   setSetting(key, value) {
-    this.state.settings[key] = value;
+    this.setSettings({ [key]: value });
+  }
+
+  setSettings(settings) {
+    Object.assign(this.state.settings, settings);
     this._save();
   }
 

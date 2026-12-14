@@ -1,6 +1,8 @@
 import { detectDelimiter, normalizeCsvCell, parseCSV } from '../../shared/csv.js';
+import { getIsoWeek } from '../../shared/school-data/nachschreiber-draft.js';
 
-const MILLISECONDS_PER_WEEK = 7 * 24 * 60 * 60 * 1000;
+export { getIsoWeek };
+
 const SECONDS_PER_EXAM_LESSON = 45 * 60;
 export const WEEKLY_EXAM_WARNING_THRESHOLD = 3;
 
@@ -14,16 +16,6 @@ export function parseExamDate(value) {
 
   const { weekNumber, weekKey } = getIsoWeek(utc);
   return { date, weekNumber, weekKey };
-}
-
-export function getIsoWeek(date) {
-  const utc = new Date(date);
-  utc.setUTCDate(utc.getUTCDate() + 4 - (utc.getUTCDay() || 7));
-  const weekYear = utc.getUTCFullYear();
-  const yearStart = new Date(utc);
-  yearStart.setUTCMonth(0, 1);
-  const weekNumber = 1 + Math.floor((utc - yearStart) / MILLISECONDS_PER_WEEK);
-  return { weekNumber, weekKey: `${weekYear}-${weekNumber}` };
 }
 
 function normalizeTime(value) {

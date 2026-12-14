@@ -142,7 +142,7 @@ test('Nachschreiber verarbeitet die Dateiauswahl und die Dropzone im regulären 
     await waitFor(() => status.textContent === '2 Dateien · 7 Klausuren');
     submit.click();
     const appendedRows = getRows();
-    sourceList.querySelector('button').click();
+    sourceList.querySelector('.nachschreiber-file-remove').click();
     const clearedAfterRemoval = byId('nachschreiber-results').hidden;
     const remainingSummary = status.textContent;
     submit.click();
@@ -549,7 +549,12 @@ test('Nachschreiber sucht einen gemeinsamen Termin und adressiert einzelne Nachr
   assert.equal(observed.clearedNotice, true);
   assert.equal(observed.sharedStudentNotice.selectorHidden, true);
   assert.equal(observed.sharedStudentNotice.copyDisabled, false);
-  assert.match(observed.sharedStudentNotice.text, /^Hallo Prüfperson Alpha, hallo Prüfperson Beta, hallo \[Prüflingsname 3\],\n\nhoffentlich geht es Dir bald wieder besser!/);
+  assert.match(observed.sharedStudentNotice.text, /^Hallo Prüfperson Alpha, hallo Prüfperson Beta, hallo \[Prüflingsname 3\],\n\nhoffentlich geht es Euch bald wieder besser!/);
+  assert.match(observed.sharedStudentNotice.text, /Für das Nachschreiben Eurer versäumten schriftlichen Arbeiten habe ich Euch für einen Termin angemeldet/);
+  assert.match(observed.sharedStudentNotice.text, /Ihr erhaltet dort Eure Arbeiten und schreibt sie unter der Aufsicht der Lehrkraft nach\./);
+  assert.match(observed.sharedStudentNotice.text, /Die Lehrkräfte, bei denen Ihr zu diesem Zeitpunkt regulär Unterricht hättet.*Euch bitten, Eure jeweiligen Lehrkräfte auch selbst über Euren Nachschreibtermin/);
+  assert.match(observed.sharedStudentNotice.text, /\n\nEuer Nachschreibtermin:\n\n- Datum:/);
+  assert.match(observed.sharedStudentNotice.text, /Bitte denkt daran, dass Ihr .* vorlegen müsst, um nachschreiben zu können\./);
   assert.match(observed.sharedStudentNotice.text, /\nTest-Vorname Test-Nachname$/);
   assert.equal(observed.clearedOnGroupChange, true);
   assert.equal(observed.clearedOnRemove, true);
@@ -782,11 +787,11 @@ test('Nachschreiber stellt Eingaben und Vorschläge aus der Datenbank wieder her
       `Testtermin;${weekNumber};${date};08:00;09:30;7a;Testaufsicht`,
       `Testtermin außerhalb der Auswahl;${weekNumber};${date};09:30;10:15;7a;Testaufsicht`,
     ].join('\n');
-    const importCsv = (name) => {
+    const importCsv = (name, content = csv, input = byId('file')) => {
       const transfer = new DataTransfer();
-      transfer.items.add(new File([csv], name, { type: 'text/csv' }));
-      byId('file').files = transfer.files;
-      byId('file').dispatchEvent(new Event('change', { bubbles: true }));
+      transfer.items.add(new File([content], name, { type: 'text/csv' }));
+      input.files = transfer.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
     };
     const save = async () => {
       downloaded = null;
@@ -825,7 +830,7 @@ test('Nachschreiber stellt Eingaben und Vorschläge aus der Datenbank wieder her
 
     enter(fields()[0], 'Nicht in andere Datenbank übernehmen');
     await load(bytes);
-    const emptyAfterSwitch = formValues();
+    const emptyAfterSwitch = { values: formValues(), sourcesHidden: byId('file-list').hidden };
     const staleWriteRejected = runtime.updateNachschreiberDraft(previousGeneration, draft) === false;
     const staleDownloadRejected = await runtime.saveManualNachschreiberDraft(previousGeneration) === false;
     await load(saved);
@@ -835,10 +840,13 @@ test('Nachschreiber stellt Eingaben und Vorschläge aus der Datenbank wieder her
       periods: [...byId('period-list').querySelectorAll('select')].map((field) => field.value),
       duration: byId('duration').value, dates: [byId('start-date').value, byId('end-date').value],
       prefix: byId('iserv-prefix').value, sender: senderValues(),
-      noSources: byId('file-list').hidden && byId('submit').disabled,
+      source: byId('file-list').querySelector('.nachschreiber-file-name').textContent,
       notice: byId('notice-text').value, locked: !runtime.isGradeVaultUnlocked(),
     };
     byId('notice-close').click();
+    enter(byId('duration'), '1');
+    byId('submit').click();
+    const recalculated = [...byId('result-rows').rows].map((row) => row.cells[2].textContent);
     enter(byId('duration'), '3');
     const changedCriteriaClearsResults = byId('results').hidden && settings(await save()).nachschreiberDraft.result === null;
     await load(saved);
@@ -859,13 +867,33 @@ test('Nachschreiber stellt Eingaben und Vorschläge aus der Datenbank wieder her
       byId('clear-dialog').querySelector('[value="clear"]').click();
       finishRead();
       const cleared = settings(await save());
-      const importCleared = byId('file-list').hidden && byId('file-errors').hidden && byId('submit').disabled;
+      const importCleared = byId('file-list').children.length === 1 && byId('file-errors').hidden && !byId('submit').disabled;
       await load(downloaded);
+      const formCleared = formValues();
+      const resultsCleared = byId('results').hidden;
+      const updateInput = byId('update-file');
+      const openUpdate = () => byId('file-list').querySelector('.nachschreiber-file-update').click();
+      updateInput.addEventListener('click', (event) => event.preventDefault());
+      openUpdate();
+      importCsv('test-ungültig.csv', 'Ungültiger Inhalt', updateInput);
+      await waitFor(() => !byId('file-errors').hidden && !byId('submit').disabled);
+      const sourceAfterFailure = byId('file-list').querySelector('.nachschreiber-file-name').textContent;
+      openUpdate();
+      importCsv('test-neuer-plan.csv', csv.split('\n').slice(0, 2).join('\n').replace('Testtermin', 'Aktualisierter Termin'), updateInput);
+      await waitFor(() => byId('file-errors').hidden && !byId('submit').disabled);
+      const updated = settings(await save()).nachschreiberDraft.examSources;
+      await load(downloaded);
+      fields().forEach((field, index) => enter(field, values[index]));
+      byId('submit').click();
+      const updatedResults = [...byId('result-rows').rows].map((row) => row.cells[2].textContent);
+      byId('file-list').querySelector('.nachschreiber-file-remove').click();
+      await load(await save());
+      const removalRetained = byId('file-list').hidden && byId('submit').disabled;
       return {
         draft, iso, legacySender, emptyAfterSwitch, staleWriteRejected, staleDownloadRejected, restored, changedCriteriaClearsResults, cancelled,
         cleared: cleared.nachschreiberDraft, defaultSender: cleared.nachschreiberDefaultSenderName,
-        formCleared: formValues(), senderCleared: senderValues(), senderPlaceholders: senderFields.map((field) => field.placeholder),
-        resultsCleared: byId('results').hidden, importCleared,
+        formCleared, senderCleared: senderValues(), senderPlaceholders: senderFields.map((field) => field.placeholder),
+        resultsCleared, importCleared, recalculated, sourceAfterFailure, updated, updatedResults, removalRetained,
       };
     } finally {
       File.prototype.arrayBuffer = originalRead;
@@ -875,8 +903,9 @@ test('Nachschreiber stellt Eingaben und Vorschläge aus der Datenbank wieder her
   assert.deepEqual(result.draft.sender, { firstName: 'Test-Vorname', lastName: 'Test-Nachname' });
   assert.deepEqual(result.legacySender, ['Test-Altvorname', 'Test-Altnachname Zusatz']);
   assert.deepEqual(result.draft.result.suggestions.map(({ title }) => title), ['Testtermin']);
-  assert.doesNotMatch(JSON.stringify(result.draft), /test-quellname|Bearbeiteter Testnachrichtentext|außerhalb der Auswahl/);
-  assert.deepEqual(result.emptyAfterSwitch, ['', '', '']);
+  assert.deepEqual(result.draft.examSources.map(({ fileName, exams }) => [fileName, exams.length]), [['test-quellname.csv', 2]]);
+  assert.doesNotMatch(JSON.stringify(result.draft), /Bearbeiteter Testnachrichtentext|Titel;KW;Datum/);
+  assert.deepEqual(result.emptyAfterSwitch, { values: ['', '', ''], sourcesHidden: true });
   assert.equal(result.staleWriteRejected, true);
   assert.equal(result.staleDownloadRejected, true);
   assert.deepEqual(result.restored.values, ['Testperson A', '8', 'b', 'Testperson B', '9', 'c']);
@@ -885,26 +914,33 @@ test('Nachschreiber stellt Eingaben und Vorschläge aus der Datenbank wieder her
   assert.equal(result.restored.duration, '2');
   assert.equal(result.restored.prefix, 'test.invalid');
   assert.deepEqual(result.restored.sender, ['Test-Vorname', 'Test-Nachname']);
-  assert.equal(result.restored.noSources, true);
+  assert.equal(result.restored.source, 'test-quellname.csv');
+  assert.deepEqual(result.recalculated, ['Testtermin', 'Testtermin außerhalb der Auswahl']);
   assert.equal(result.restored.locked, true);
   assert.match(result.restored.notice, /Testperson A \(8b\) und Testperson B \(9c\)/);
   assert.match(result.restored.notice, /\nTest-Vorname$/);
   assert.equal(result.changedCriteriaClearsResults, true);
   assert.equal(result.cancelled, true);
-  assert.equal(result.cleared, null);
+  assert.equal(result.cleared.result, null);
+  assert.deepEqual(result.cleared.examSources, result.draft.examSources);
   assert.deepEqual(result.defaultSender, { firstName: 'Test-Standardvorname', lastName: 'Test-Standardnachname' });
   assert.deepEqual(result.senderCleared, ['', '']);
   assert.deepEqual(result.senderPlaceholders, ['Test-Standardvorname', 'Test-Standardnachname']);
   assert.deepEqual(result.formCleared, ['', '', '']);
   assert.equal(result.resultsCleared, true);
   assert.equal(result.importCleared, true);
+  assert.equal(result.sourceAfterFailure, 'test-quellname.csv');
+  assert.deepEqual(result.updated.map(({ fileName, exams }) => [fileName, exams.length]), [['test-neuer-plan.csv', 1]]);
+  assert.deepEqual(result.updatedResults, ['Aktualisierter Termin']);
+  assert.equal(result.removalRetained, true);
 });
 
 test('Nachschreiber kombiniert synthetische PDF-Wochenraster und CSV-Dateien', { timeout: 60000 }, async (t) => {
   const evaluate = await openNachschreiber(t, true);
   const observed = await evaluate(async () => {
-    const [{ getWorkspaceClient }, { ensurePdfLibLoaded }, { getIsoWeek }] = await Promise.all([
+    const [{ getWorkspaceClient }, { ensurePdfLibLoaded }, { getIsoWeek }, { WORKSPACE_GLOBAL_KEY }, { localCalendarDate }] = await Promise.all([
       import('/src/modules/workspace/client.js'), import('/src/shared/pdf-vendor.js'), import('/src/modules/nachschreiber/schedule.js'),
+      import('/src/modules/workspace/index.js'), import('/src/shared/school-data/nachschreiber-draft.js'),
     ]);
     const { PDFDocument, StandardFonts } = await ensurePdfLibLoaded();
     const { data } = getWorkspaceClient();
@@ -997,7 +1033,7 @@ test('Nachschreiber kombiniert synthetische PDF-Wochenraster und CSV-Dateien', {
     const waitForImport = () => waitFor(() => status.textContent !== 'Dateien werden gelesen …');
     const loadedFiles = () => [...sourceList.querySelectorAll('.nachschreiber-file-name')].map((name) => name.textContent);
     const removeFile = (name) => {
-      [...sourceList.children].find((row) => row.querySelector('.nachschreiber-file-name').textContent === name).querySelector('button').click();
+      [...sourceList.children].find((row) => row.querySelector('.nachschreiber-file-name').textContent === name).querySelector('.nachschreiber-file-remove').click();
     };
     const csvRow = (offset, title, groups, start = '', end = '') => (
       `${title};${getIsoWeek(day(offset)).weekNumber};${dateText(day(offset))};${start};${end};${groups};Lehrkraft TEST`
@@ -1096,6 +1132,66 @@ test('Nachschreiber kombiniert synthetische PDF-Wochenraster und CSV-Dateien', {
     importFiles([await createPdf('image-like'), await createPdf('unrelated')]);
     await waitForImport();
     const invalidFiles = { errors: [...importErrors.children].map((item) => item.textContent), blocked: submit.disabled };
+
+    const runtime = window[WORKSPACE_GLOBAL_KEY].getOwner();
+    runtime.isManualPersistenceMode = () => true;
+    let downloaded;
+    runtime.persistence.downloadBytes = (bytes) => { downloaded = bytes.slice(); };
+    const load = (bytes) => runtime.loadManualDatabaseFromFile(new File([bytes], 'Test-Datenbank.json'));
+    await load((await runtime.buildContainer('test')).bytes);
+    importFiles([await createPdf('zusatzhinweis'), csvFile('termine', [csvRow(3, 'CSV-KANDIDAT', '7a', '07:15', '08:45')])]);
+    await waitForImport();
+    const select = (id, value) => {
+      byId(id).value = value;
+      byId(id).dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    select('year', '9');
+    select('class', 'b');
+    byId('save').click();
+    await waitFor(() => downloaded && byId('save').disabled);
+    await load(downloaded);
+    select('duration', '2');
+    const afterReload = readSuggestions();
+    const timingNoteAfterReload = resultStatus.textContent;
+
+    const now = new Date();
+    const draft = runtime.store.getSetting('nachschreiberDraft');
+    draft.examSources[0].importedOn = localCalendarDate(new Date(now.getFullYear(), now.getMonth() - 4, 1));
+    draft.examSources[1].importedOn = localCalendarDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 8));
+    runtime.store.setSetting('nachschreiberDraft', draft);
+    await load((await runtime.buildContainer('test-alter')).bytes);
+    const warnedRows = readSuggestions();
+    const sourceAge = byId('source-age-status');
+    const defaultWarning = sourceAge.hidden ? '' : sourceAge.textContent;
+    const individualWarnings = [...sourceList.querySelectorAll('.nachschreiber-file-age:not([hidden])')].map((row) => row.textContent);
+
+    const updateInput = byId('update-file');
+    updateInput.addEventListener('click', (event) => event.preventDefault());
+    sourceList.querySelector('.nachschreiber-file-update').click();
+    const updateTransfer = new DataTransfer();
+    updateTransfer.items.add(await createPdf('weiterer-plan'));
+    updateInput.files = updateTransfer.files;
+    updateInput.dispatchEvent(new Event('change', { bubbles: true }));
+    await waitForImport();
+    const afterPdfUpdate = readSuggestions();
+    const updatedWarning = sourceAge.hidden ? '' : sourceAge.textContent;
+    const updatedSources = loadedFiles();
+
+    byId('settings-trigger').click();
+    const defaults = [byId('csv-age-days').value, byId('pdf-age-months').value];
+    byId('csv-age-days').value = '0';
+    byId('settings-save').click();
+    const invalidLimitRejected = byId('settings-dialog').open && !byId('csv-age-days').validity.valid;
+    byId('csv-age-days').value = '9';
+    byId('pdf-age-months').value = '6';
+    byId('settings-save').click();
+    await waitFor(() => !byId('settings-dialog').open);
+    const warningGoneImmediately = sourceAge.hidden;
+    await load(downloaded);
+    byId('settings-trigger').click();
+    const customLimits = [byId('csv-age-days').value, byId('pdf-age-months').value];
+    byId('settings-cancel').click();
+    const withCustomLimits = readSuggestions();
     return {
       acceptsPdf: fileInput.accept.includes('.pdf'), multiple: fileInput.multiple,
       imported, oneLesson, twoLessons, threeLessons, request, notice, requestsByCourse,
@@ -1103,6 +1199,8 @@ test('Nachschreiber kombiniert synthetische PDF-Wochenraster und CSV-Dateien', {
       noRasterRows, noRasterHint, restored, selectedSources, timingNoteStatus, timingNoteAfterSearch, busyDuringSelection,
       combined, sourceTooltips, droppedSources, afterRemovingDuplicates, afterRemovingUnique, afterRemovingAll, invalidFiles,
       regularCandidateColor, warningColors, warningColor: expectedWarningStyle.color, warningNotice,
+      afterReload, timingNoteAfterReload, warnedRows, defaultWarning, individualWarnings, afterPdfUpdate, updatedWarning,
+      updatedSources, defaults, invalidLimitRejected, warningGoneImmediately, customLimits, withCustomLimits,
       dates: [[0, 'Mo'], [1, 'Di'], [10, 'Do'], [14, 'Mo'], [18, 'Fr'], [21, 'Mo']].map(([offset, prefix]) => `${prefix}, ${dateText(day(offset))}`),
     };
   });
@@ -1159,6 +1257,21 @@ test('Nachschreiber kombiniert synthetische PDF-Wochenraster und CSV-Dateien', {
   assert.equal(observed.invalidFiles.blocked, true);
   assert.match(observed.invalidFiles.errors[0], /image-like\.pdf.*keinen lesbaren Text/);
   assert.match(observed.invalidFiles.errors[1], /unrelated\.pdf.*kein Wochenraster/);
+  assert.deepEqual(observed.afterReload.filter((row) => row[5] === '–'), observed.twoLessons);
+  assert.match(observed.timingNoteAfterReload, /zusätzliche Uhrzeithinweise/);
+  assert.deepEqual(observed.warnedRows, observed.afterReload);
+  assert.match(observed.defaultWarning, /zusatzhinweis\.pdf.*termine\.csv/);
+  assert.equal(observed.individualWarnings.length, 2);
+  assert.ok(observed.individualWarnings.every((warning) => /importiert am \d{2}\.\d{2}\.\d{4}/.test(warning)));
+  assert.deepEqual(observed.updatedSources, ['weiterer-plan.pdf', 'termine.csv']);
+  assert.match(observed.updatedWarning, /termine\.csv/);
+  assert.doesNotMatch(observed.updatedWarning, /\.pdf/);
+  assert.deepEqual(observed.afterPdfUpdate.at(-1), additionalPdf);
+  assert.deepEqual(observed.defaults, ['7', '3']);
+  assert.equal(observed.invalidLimitRejected, true);
+  assert.equal(observed.warningGoneImmediately, true);
+  assert.deepEqual(observed.customLimits, ['9', '6']);
+  assert.deepEqual(observed.withCustomLimits, observed.afterPdfUpdate);
 });
 
 test('Nachschreiber verwaltet Freistunden und bietet die zum Termin passenden Kopiervorlagen an', { timeout: 60000 }, async (t) => {

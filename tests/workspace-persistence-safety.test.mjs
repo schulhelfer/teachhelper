@@ -516,10 +516,16 @@ test('Nachschreiber draft autosaves and queued writes stay bound to the connecte
   await runtime.loadBytes(bytes, 'file');
   const { generation } = runtime.getNachschreiberWorkSession();
   const draftSettings = (file) => JSON.parse(parseContainer(file.read()).planningPublicText).settings;
+  const examSources = [{
+    type: 'csv', fileName: 'termine.csv', importedOn: '2028-04-04', hasTimingNotes: false,
+    exams: [{ date: '2028-04-05', title: 'Testtermin', groups: '9b', teacher: 'Testaufsicht', startTime: '', endTime: '' }],
+  }];
 
-  assert.equal(runtime.updateNachschreiberDraft(generation, { sender: { lastName: 'Test-Nachname' } }), true);
+  assert.equal(runtime.updateNachschreiberDraft(generation, { examSources }), true);
   assert.equal(await runtime.lastQueuedSyncSave, true);
-  assert.deepEqual(draftSettings(handle).nachschreiberDraft.sender, { firstName: '', lastName: 'Test-Nachname' });
+  assert.deepEqual(draftSettings(handle).nachschreiberDraft.examSources, [{
+    ...examSources[0], exams: [{ ...examSources[0].exams[0], weekNumber: 14, weekKey: '2028-14' }],
+  }]);
   assert.equal(runtime.updateNachschreiberDraft(generation, null), true);
   assert.equal(await runtime.lastQueuedSyncSave, true);
   assert.equal(draftSettings(handle).nachschreiberDraft, null);
@@ -527,7 +533,7 @@ test('Nachschreiber draft autosaves and queued writes stay bound to the connecte
   const otherHandle = createFileHandle(handle.name);
   otherHandle.setBytes(bytes);
   const switchDatabase = runtime.enqueueFileOperation(() => runtime.persistence.acceptWorkspaceSyncFileHandleNow(otherHandle));
-  assert.equal(runtime.updateNachschreiberDraft(generation, { senderName: 'Vor dem Wechsel' }), true);
+  assert.equal(runtime.updateNachschreiberDraft(generation, { examSources }), true);
   const queuedSave = runtime.lastQueuedSyncSave;
   assert.equal(await switchDatabase, true);
   assert.equal(await queuedSave, false);

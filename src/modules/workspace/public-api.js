@@ -219,6 +219,7 @@ export function createWorkspacePublicApi({ getStore, getRuntime, scope }) {
   }
   if (scope === 'shell') {
     operations.saveNachschreiberDefaultSenderName = (name) => getRuntime().saveNachschreiberDefaultSenderName(name);
+    operations.saveNachschreiberSettings = (settings) => getRuntime().saveNachschreiberSettings(settings);
     operations.getNachschreiberWorkSession = () => getRuntime().getNachschreiberWorkSession();
     operations.updateNachschreiberDraft = (generation, value) => getRuntime().updateNachschreiberDraft(generation, value);
     operations.saveManualNachschreiberDraft = (generation) => getRuntime().saveManualNachschreiberDraft(generation);

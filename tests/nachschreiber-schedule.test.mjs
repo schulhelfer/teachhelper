@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getTomorrowDate, parseExamSchedule, rankExamSuggestions } from '../src/modules/nachschreiber/schedule.js';
+import { isNachschreiberSourceOutdated, normalizeNachschreiberSourceAgeLimits } from '../src/shared/school-data/nachschreiber-draft.js';
 
 const header = ['Titel', 'KW', 'Datum', 'Start', 'Ende', 'Gruppen', 'Lehrkraft'];
 
@@ -18,6 +19,21 @@ function exam(week, date, groups, teacher = 'Kürzel A', start = '08:45:00', end
 function search(rows, startDate, endDate, options = {}) {
   return rankExamSuggestions(parseExamSchedule(csv(rows)), { year: '9', classLetter: 'b', startDate, endDate, ...options });
 }
+
+test('Klausurenpläne gelten erst nach Ablauf der eingestellten Kalendertage oder Kalendermonate als älter', () => {
+  const defaults = normalizeNachschreiberSourceAgeLimits({ csvDays: 0, pdfMonths: 1.5 });
+  assert.deepEqual(defaults, { csvDays: 7, pdfMonths: 3 });
+  const csvSource = { type: 'csv', importedOn: '2028-03-26' };
+  assert.equal(isNachschreiberSourceOutdated(csvSource, defaults, '2028-04-02'), false);
+  assert.equal(isNachschreiberSourceOutdated(csvSource, defaults, '2028-04-03'), true);
+  const pdfSource = { type: 'pdf', importedOn: '2028-01-31' };
+  assert.equal(isNachschreiberSourceOutdated(pdfSource, defaults, '2028-04-30'), false);
+  assert.equal(isNachschreiberSourceOutdated(pdfSource, defaults, '2028-05-01'), true);
+  const limits = normalizeNachschreiberSourceAgeLimits({ csvDays: 1, pdfMonths: 1 });
+  assert.equal(isNachschreiberSourceOutdated(csvSource, limits, '2028-03-28'), true);
+  assert.equal(isNachschreiberSourceOutdated(pdfSource, limits, '2028-02-29'), false);
+  assert.equal(isNachschreiberSourceOutdated(pdfSource, limits, '2028-03-01'), true);
+});
 
 test('der Import liest die festen Spalten und erhält Trennzeichen in den Gruppenangaben', () => {
   const groups = ['9b', '10a', '11a', '12a', '13a', '5a', '6a', '7a', '8a'].join(', ');

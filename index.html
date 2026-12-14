@@ -418,6 +418,7 @@
                 </label>
               </div>
               <ul id="nachschreiber-file-list" class="nachschreiber-file-list" aria-label="Geladene Klausurenpläne" hidden></ul>
+              <input id="nachschreiber-update-file" type="file" hidden />
               <ul id="nachschreiber-file-errors" class="nachschreiber-file-errors" aria-live="polite" hidden></ul>
             </li>
             <li>
@@ -574,6 +575,7 @@
         <div class="nachschreiber-content">
           <h2 id="nachschreiber-results-title" class="sidebar-title">Terminvorschläge</h2>
           <p id="nachschreiber-result-status" role="status"></p>
+          <p id="nachschreiber-source-age-status" class="nachschreiber-source-age" role="status" hidden></p>
           <div id="nachschreiber-results" class="nachschreiber-results" role="region" aria-label="Terminvorschläge"
             tabindex="0" hidden>
             <table aria-label="Terminvorschläge in Rangfolge">
@@ -596,7 +598,7 @@
           aria-labelledby="nachschreiber-clear-title" aria-describedby="nachschreiber-clear-message" data-dialog-resize="off">
           <form class="dialog-form" method="dialog">
             <h2 id="nachschreiber-clear-title" class="dialog-title">Nachschreiber-Vorgang leeren?</h2>
-            <p id="nachschreiber-clear-message">Die Eingaben, Vorschläge und geladenen Dateien werden aus dem Vorgang entfernt.</p>
+            <p id="nachschreiber-clear-message">Die Eingaben und Vorschläge werden entfernt. Die geladenen Klausurenpläne stehen für die nächste Suche bereit.</p>
             <div class="dialog-actions">
               <button class="ghost" type="submit" value="cancel" autofocus>Abbrechen</button>
               <button class="danger-action" type="submit" value="clear">Leeren</button>
@@ -615,6 +617,17 @@
                 </label>
                 <label for="nachschreiber-default-sender-last-name">Nachname
                   <input id="nachschreiber-default-sender-last-name" type="text" />
+                </label>
+              </div>
+            </div>
+            <div role="group" aria-labelledby="nachschreiber-source-age-heading">
+              <strong id="nachschreiber-source-age-heading">Hinweis bei älteren Klausurenplänen</strong>
+              <div class="nachschreiber-name-fields">
+                <label for="nachschreiber-csv-age-days">CSV nach Tagen
+                  <input id="nachschreiber-csv-age-days" type="number" min="1" max="9007199254740991" step="1" required />
+                </label>
+                <label for="nachschreiber-pdf-age-months">PDF nach Monaten
+                  <input id="nachschreiber-pdf-age-months" type="number" min="1" max="9007199254740991" step="1" required />
                 </label>
               </div>
             </div>
