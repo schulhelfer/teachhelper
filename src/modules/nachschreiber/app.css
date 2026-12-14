@@ -453,6 +453,27 @@ button.nachschreiber-add-button {
   min-width: 0;
 }
 
+.nachschreiber-notice-student-field {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.nachschreiber-notice-students {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+.nachschreiber-notice-students label {
+  flex-direction: row;
+  align-items: center;
+  min-height: 28px;
+  overflow-wrap: anywhere;
+}
+
 .nachschreiber-notice-dialog textarea {
   overflow: hidden;
   resize: none;

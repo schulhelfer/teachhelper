@@ -38,11 +38,26 @@ function formatLessonPhrase(lessons) {
   return lessons.length ? formatLessons(lessons) : '[XXX]. Stunde';
 }
 
-function buildTeacherNotice(date, { makeupLessons }, studentClass, studentName, { firstName }) {
+function noticeStudentName({ name, number }, multiple) {
+  return name || (multiple ? `[Prüflingsname ${number}]` : '[Prüflingsname]');
+}
+
+function formatNoticeStudents(students) {
+  return germanListFormat.format(students.map((student) => (
+    `${noticeStudentName(student, students.length > 1)} (${student.studentClass})`
+  )));
+}
+
+function buildTeacherNotice(date, { makeupLessons }, students, { firstName }) {
+  const multiple = students.length > 1;
+  const work = multiple ? 'versäumte schriftliche Arbeiten' : 'eine versäumte schriftliche Arbeit';
+  const action = multiple
+    ? 'die genannten Prüflinge zum vorgeschlagenen Termin ihre Arbeiten nachschreiben'
+    : `${noticeStudentName(students[0], false)} in dieser Stunde die Arbeit nachschreibt`;
   return [
     'Hallo [Lehrkraftname],',
-    `am ${date}, würde ich gerne ${studentName} (${studentClass}) in der ${formatLessonPhrase(makeupLessons)} eine versäumte schriftliche Arbeit nachschreiben lassen.`,
-    `Da der Nachschreibtermin in Deinen Unterricht fällt, möchte ich Dich fragen, ob Du damit einverstanden wärst, dass ${studentName} in dieser Stunde die Arbeit nachschreibt.`,
+    `am ${date}, würde ich gerne ${formatNoticeStudents(students)} in der ${formatLessonPhrase(makeupLessons)} ${work} nachschreiben lassen.`,
+    `Da der Nachschreibtermin in Deinen Unterricht fällt, möchte ich Dich fragen, ob Du damit einverstanden wärst, dass ${action}.`,
     'Viele Grüße',
     firstName || '[Vorname]',
   ].join('\n');
@@ -52,10 +67,7 @@ function buildSupervisionRequest(date, { teacher, groups, makeupLessons, source 
   const firstName = teacher.split(/\s+/, 1)[0] || '[Lehrkraftname]';
   const group = source === 'pdf' ? `Deinem Kurs „${groups}“, für den` : `Deiner Lerngruppe „${groups}“, für die`;
   const multiple = students.length > 1;
-  const studentList = germanListFormat.format(students.map(({ name, studentClass }, index) => {
-    const label = name || (multiple ? `[Prüflingsname ${index + 1}]` : '[Prüflingsname]');
-    return `${label} (${studentClass})`;
-  }));
+  const studentList = formatNoticeStudents(students);
   const work = multiple ? 'versäumte schriftliche Arbeiten' : 'eine versäumte schriftliche Arbeit';
   const action = multiple ? 'ihre Arbeiten nachschreiben' : 'die Arbeit nachschreibt';
   return [
@@ -73,7 +85,7 @@ function buildStudentNotice(date, { teacher, makeupLessons, fullyCoveredByFreePe
   const lesson = makeupLessons.length ? formatLessons(makeupLessons) : '[Stunde]';
   const multiple = students.length > 1;
   const greeting = students
-    .map(({ name }, index) => `${index === 0 ? 'Hallo' : 'hallo'} ${name || (multiple ? `[Prüflingsname ${index + 1}]` : '[Prüflingsname]')}`)
+    .map((student, index) => `${index === 0 ? 'Hallo' : 'hallo'} ${noticeStudentName(student, multiple)}`)
     .join(', ');
   const registration = multiple
     ? 'Für das Nachschreiben Eurer versäumten schriftlichen Arbeiten habe ich Euch'
@@ -150,9 +162,7 @@ export function mountNachschreiber(root, { sidebar, getLessonTimes = () => [], g
   const settingsSave = settingsDialog.querySelector('#nachschreiber-settings-save');
   const noticeDialog = root.querySelector('#nachschreiber-notice-dialog');
   const noticeTitle = root.querySelector('#nachschreiber-notice-title');
-  const noticeStudentField = root.querySelector('#nachschreiber-notice-student-field');
-  const noticeStudent = root.querySelector('#nachschreiber-notice-student');
-  const noticeStudentPlaceholder = noticeStudent.options[0];
+  const noticeStudents = root.querySelector('#nachschreiber-notice-students');
   const noticeText = root.querySelector('#nachschreiber-notice-text');
   const noticeStatus = root.querySelector('#nachschreiber-notice-status');
   const noticeClose = root.querySelector('#nachschreiber-notice-close');
@@ -507,11 +517,11 @@ export function mountNachschreiber(root, { sidebar, getLessonTimes = () => [], g
     row.querySelector('.nachschreiber-student-name').focus();
   }
 
-  function createNoticeButton(title, date, buildText, individual = false) {
+  function createNoticeButton(title, date, buildText) {
     const button = doc.createElement('button');
     button.type = 'button';
     button.className = 'ghost nachschreiber-notice-trigger';
-    noticeBuilders.set(button, { buildText, individual });
+    noticeBuilders.set(button, buildText);
     button.textContent = title;
     button.setAttribute('aria-label', `${title} für den Termin am ${date}`);
     button.setAttribute('aria-haspopup', 'dialog');
@@ -539,47 +549,45 @@ export function mountNachschreiber(root, { sidebar, getLessonTimes = () => [], g
     else noticeText.style.height = '';
   }
 
-  function openNoticeDialog(button, { buildText, individual }) {
-    const students = readStudents();
+  function openNoticeDialog(button, buildText) {
+    const students = readStudents().map((student, index) => ({ ...student, number: index + 1 }));
     const own = readSenderName();
     const sender = own.firstName || own.lastName ? own : readDefaultSenderName();
-    const needsSelection = individual && students.length > 1;
     noticeTitle.textContent = button.textContent;
-    noticeStudentField.hidden = !needsSelection;
-    if (needsSelection) {
-      noticeSelection = { students, sender, buildText, drafts: new Map(), selected: '' };
-      const options = students.map(({ name, studentClass }, index) => {
-        const option = doc.createElement('option');
-        option.value = String(index);
-        option.textContent = `${name || `Prüfling ${index + 1}`} (${studentClass})`;
-        return option;
-      });
-      noticeStudent.replaceChildren(noticeStudentPlaceholder, ...options);
-      noticeStudent.value = '';
-      showNoticeText('', false);
-    } else {
-      showNoticeText(buildText(students, sender));
-    }
+    noticeSelection = { students, sender, buildText, drafts: new Map(), key: '' };
+    noticeStudents.replaceChildren(...students.map(({ name, number, studentClass }) => {
+      const label = doc.createElement('label');
+      const checkbox = doc.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = true;
+      checkbox.autofocus = number === 1;
+      checkbox.value = String(number);
+      label.append(checkbox, `${name || `Prüfling ${number}`} (${studentClass})`);
+      return label;
+    }));
+    updateNoticeSelection();
     noticeDialog.showModal();
-    if (needsSelection) noticeStudent.focus();
-    else fitNoticeText();
+    if (!noticeText.disabled) fitNoticeText();
   }
 
-  function selectNoticeStudent() {
+  function updateNoticeSelection() {
     if (!noticeSelection) return;
-    const { students, sender, buildText, drafts, selected } = noticeSelection;
-    if (selected) drafts.set(selected, noticeText.value);
-    const key = noticeStudent.value;
-    noticeSelection.selected = key;
-    if (key === '') showNoticeText('', false);
-    else showNoticeText(drafts.get(key) ?? buildText([students[Number(key)]], sender));
+    const { students, sender, buildText, drafts } = noticeSelection;
+    const selected = [...noticeStudents.querySelectorAll('input:checked')].map((checkbox) => students[Number(checkbox.value) - 1]);
+    const key = selected.map(({ number }) => number).join(',');
+    noticeSelection.key = key;
+    if (selected.length) {
+      showNoticeText(drafts.get(key) ?? buildText(selected, sender));
+    } else {
+      showNoticeText('', false);
+      noticeStatus.textContent = 'Wähle mindestens einen Prüfling aus.';
+    }
   }
 
   function closeNoticeDialog() {
     noticeDialog.close();
     noticeSelection = null;
-    noticeStudentField.hidden = true;
-    noticeStudent.replaceChildren(noticeStudentPlaceholder);
+    noticeStudents.replaceChildren();
     showNoticeText('', false);
   }
 
@@ -948,9 +956,9 @@ export function mountNachschreiber(root, { sidebar, getLessonTimes = () => [], g
         buildSupervisionRequest(dateInSentence, exam, recipients, sender)
       )));
       if (!exam.fullyCoveredByFreePeriods) {
-        noticeCell.append(createNoticeButton('Reguläre Lehrkraft informieren', date, ([student], sender) => (
-          buildTeacherNotice(dateInSentence, exam, student.studentClass, student.name || '[Prüflingsname]', sender)
-        ), true));
+        noticeCell.append(createNoticeButton('Reguläre Lehrkraft informieren', date, (recipients, sender) => (
+          buildTeacherNotice(dateInSentence, exam, recipients, sender)
+        )));
       }
       noticeCell.append(createNoticeButton('Prüfling informieren', date, (recipients, sender) => (
         buildStudentNotice(date, exam, recipients, sender)
@@ -1075,10 +1083,11 @@ export function mountNachschreiber(root, { sidebar, getLessonTimes = () => [], g
     const notice = noticeBuilders.get(button);
     if (notice) openNoticeDialog(button, notice);
   }, { signal });
-  noticeStudent.addEventListener('change', selectNoticeStudent, { signal });
+  noticeStudents.addEventListener('change', updateNoticeSelection, { signal });
   noticeClose.addEventListener('click', closeNoticeDialog, { signal });
   noticeCopy.addEventListener('click', copyNoticeText, { signal });
   noticeText.addEventListener('input', () => {
+    if (noticeSelection?.key) noticeSelection.drafts.set(noticeSelection.key, noticeText.value);
     fitNoticeText();
     noticeCopyId += 1;
     resetNoticeCopyFeedback();

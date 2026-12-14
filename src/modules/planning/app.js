@@ -40,7 +40,8 @@ import {
   WORKSPACE_COMMAND_DELETE_COURSE,
   WORKSPACE_COMMAND_GET_PERFORMANCE_INDEX,
   WORKSPACE_COMMAND_REORDER_COURSES,
-  WORKSPACE_COMMAND_UPDATE_COURSE
+  WORKSPACE_COMMAND_UPDATE_COURSE,
+  WORKSPACE_DATABASE_UNAVAILABLE_MESSAGE
 } from "../../shared/school-data/messages.js";
 
 const { showMessage: showModuleToast } = createMessageApi(document);
@@ -2434,7 +2435,7 @@ class PlanningApp {
       this.resetInlineWeekBlockTopicEdit();
       this.currentView = "settings";
       this.settingsSourceView = "planning";
-      this.activeSettingsTab = (this.lockReason === "databaseRequired" || this.lockReason === "backupDirRequired")
+      this.activeSettingsTab = (this.lockReason === "databaseRequired" || this.lockReason === "backupDirRequired" || persistence.fileUnavailable)
         ? "database"
         : (manualDatabaseAllowed ? "database" : "dayoff");
     }
@@ -7102,13 +7103,14 @@ class PlanningApp {
 
   renderDatabaseSection() {
     const persistence = this.getWorkspacePersistenceStatus();
+    const sync = this.workspaceClient.operations.getPersistenceView().sync;
+    const fileUnavailable = sync.fileUnavailable;
     const unsupported = !this.isExternalFileSyncPresentationSupported();
     const startupDatabaseLoading = !unsupported
       && !persistence.initialized
       && !persistence.connected
       && Boolean(persistence.pendingFileName || persistence.fileName);
-    const hasPendingStoredFile = !persistence.connected
-      && this.workspaceClient.operations.getPersistenceView().sync.pending;
+    const hasPendingStoredFile = !persistence.connected && sync.pending;
     const pendingStoredFileName = hasPendingStoredFile || startupDatabaseLoading
       ? String(persistence.pendingFileName || persistence.fileName || "")
       : "";
@@ -7119,6 +7121,7 @@ class PlanningApp {
     const disconnectedStatusTexts = new Set([
       "Bitte Datenbankdatei erneut auswählen.",
       "Gespeicherte Datenbank gefunden. Bitte Zugriff erlauben.",
+      WORKSPACE_DATABASE_UNAVAILABLE_MESSAGE,
       "Verbundene Datenbank wird geladen...",
       "Gespeicherte Datenbank wird geladen..."
     ]);
@@ -7145,7 +7148,9 @@ class PlanningApp {
       } else if (startupDatabaseLoading && hasKnownLoadingFile) {
         this.refs.syncFileName.textContent = `Datenbankdatei: ${pendingStoredFileName} (wird geladen)`;
       } else if (hasPendingStoredFile) {
-        this.refs.syncFileName.textContent = `Datenbankdatei: ${pendingStoredFileName} (Zugriff ausstehend)`;
+        this.refs.syncFileName.textContent = fileUnavailable
+          ? `Datenbankdatei: ${pendingStoredFileName}`
+          : `Datenbankdatei: ${pendingStoredFileName} (Zugriff ausstehend)`;
       } else if (!persistence.connected) {
         this.refs.syncFileName.textContent = "Datenbankdatei: nicht ausgewählt";
       } else {
@@ -7159,12 +7164,14 @@ class PlanningApp {
       const currentStatus = String(this.refs.syncFileStatus.textContent || "").trim();
       if (unsupported) {
         this.setSyncStatus("");
+      } else if (fileUnavailable) {
+        this.setSyncStatus(WORKSPACE_DATABASE_UNAVAILABLE_MESSAGE, true);
       } else if (startupDatabaseLoading) {
         if (!currentStatus || hasConnectedStatusText(currentStatus) || disconnectedStatusTexts.has(currentStatus)) {
           this.setSyncStatus(loadingStatusText);
         }
       } else if (!persistence.connected) {
-        if (!currentStatus || hasConnectedStatusText(currentStatus)) {
+        if (!currentStatus || hasConnectedStatusText(currentStatus) || currentStatus === WORKSPACE_DATABASE_UNAVAILABLE_MESSAGE) {
           this.setSyncStatus(
             hasPendingStoredFile
               ? "Gespeicherte Datenbank gefunden. Bitte Zugriff erlauben."
@@ -7180,25 +7187,27 @@ class PlanningApp {
         }
       }
     }
-    const allowDatabaseControls = this.lockReason === "databaseRequired" || this.lockReason === "backupDirRequired";
+    const allowDatabaseControls = this.lockReason === "databaseRequired" || this.lockReason === "backupDirRequired" || fileUnavailable;
     const highlightManualDatabaseActions = unsupported
       && this.shouldPromptForManualDatabaseOnStartup()
       && this.currentView === "settings"
       && this.activeSettingsTab === "database";
     const disabled = unsupported || (this.locked && !allowDatabaseControls);
-    const showStoredAccess = !unsupported && !this.tutorialDemoMode && hasPendingStoredFile && !startupDatabaseLoading;
+    const showStoredAccess = !unsupported && !this.tutorialDemoMode
+      && (hasPendingStoredFile || fileUnavailable) && !startupDatabaseLoading;
     const shouldPulse = !unsupported
       && persistence.initialized
       && this.locked
       && this.lockReason === "databaseRequired";
     if (this.refs.dbGrantAccessBtn) {
+      this.refs.dbGrantAccessBtn.textContent = fileUnavailable ? "Erneut versuchen" : "Zugriff erlauben";
       this.refs.dbGrantAccessBtn.hidden = !showStoredAccess;
       this.refs.dbGrantAccessBtn.disabled = disabled;
       this.refs.dbGrantAccessBtn.classList.toggle("attention-pulse", showStoredAccess && shouldPulse);
     }
     if (this.refs.dbSelectExistingBtn) {
       this.refs.dbSelectExistingBtn.disabled = disabled;
-      this.refs.dbSelectExistingBtn.classList.toggle("attention-pulse", shouldPulse && !showStoredAccess);
+      this.refs.dbSelectExistingBtn.classList.toggle("attention-pulse", shouldPulse && (fileUnavailable || !showStoredAccess));
     }
     if (this.refs.dbCreateNewBtn) {
       this.refs.dbCreateNewBtn.disabled = disabled;
@@ -8993,7 +9002,8 @@ class PlanningApp {
 
   renderSettingsTabs() {
     const fallbackTab = "dayoff";
-    const allowManualDatabaseWhileHolidayLocked = this.isManualPersistencePresentationMode();
+    const allowDatabaseWhileHolidayLocked = this.isManualPersistencePresentationMode()
+      || this.getWorkspacePersistenceStatus().fileUnavailable;
     const isDatabaseLock = this.locked && this.lockReason === "databaseRequired";
     const isBackupDirectoryLock = this.locked && this.lockReason === "backupDirRequired";
     const activeTabAllowedInContext = Boolean(this.refs.settingsPanels[this.activeSettingsTab]);
@@ -9002,7 +9012,7 @@ class PlanningApp {
       tabName = (isDatabaseLock || isBackupDirectoryLock)
         ? "database"
         : (
-          allowManualDatabaseWhileHolidayLocked && tabName === "database"
+          allowDatabaseWhileHolidayLocked && tabName === "database"
             ? "database"
             : "dayoff"
         );
@@ -9013,7 +9023,7 @@ class PlanningApp {
       const isActive = button.dataset.tab === tabName;
       const isLockedHidden = this.locked
         && this.lockReason === "holidaysRequired"
-        && !(allowManualDatabaseWhileHolidayLocked && button.dataset.tab === "database")
+        && !(allowDatabaseWhileHolidayLocked && button.dataset.tab === "database")
         && button.dataset.tab !== "dayoff";
       const isPersistenceSetupLock = isDatabaseLock || isBackupDirectoryLock;
       const isHidden = isLockedHidden;

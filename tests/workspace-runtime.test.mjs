@@ -1693,10 +1693,30 @@ test('new backups use the TeachHelper backup filename while legacy backups remai
   assert.match(backupSource, /\^\(\?:Planung-Backup-\|TeachHelper-Backup-\)/);
 });
 
-test('explicit database selection requires a fresh backup directory, while startup reconnect keeps it', () => {
-  assert.match(persistenceSource, /const preserveBackupDirectory = String\(mode \|\| ''\) === 'reconnect';[\s\S]*?this\.clearBackupConnection\(\);/);
-  assert.match(persistenceSource, /await this\.removeStoredHandle\(HANDLE_BACKUP_KEY\);[\s\S]*?this\.markChanged\('shell'\);/);
-  assert.match(persistenceSource, /return this\.acceptWorkspaceSyncFileHandle\(handle, 'reconnect'\);/);
+test('explicit database selection requires a fresh backup directory, while startup reconnect keeps it', async () => {
+  const runtime = new WorkspaceRuntime(new FakeStore(), { eventTarget: new EventTarget() });
+  const { bytes } = runtime.buildEmptyDatabaseContainer('test');
+  const database = {
+    name: 'Testdatenbank.json',
+    async queryPermission() { return 'granted'; },
+    async getFile() { return new File([bytes], this.name); },
+  };
+  const backupDirectory = { name: 'Sicherungen' };
+  const removed = [];
+  runtime.backupDirectoryHandle = backupDirectory;
+  runtime.storedBackupDirectoryHandle = backupDirectory;
+  runtime.persistence.loadStoredHandle = async (key) => key === 'sync-file' ? database : null;
+  runtime.persistence.storeHandle = async () => true;
+  runtime.persistence.removeStoredHandle = async (key) => { removed.push(key); };
+
+  assert.equal(await runtime.tryReconnectStoredSyncFile(), true);
+  assert.equal(runtime.backupDirectoryHandle, backupDirectory);
+  assert.deepEqual(removed, []);
+
+  assert.equal(await runtime.acceptWorkspaceSyncFileHandle({ ...database, name: 'Andere Datenbank.json' }), true);
+  assert.equal(runtime.backupDirectoryHandle, null);
+  assert.equal(runtime.storedBackupDirectoryHandle, null);
+  assert.deepEqual(removed, ['backup-dir']);
 });
 
 async function buildOrphanedVaultDatabase() {

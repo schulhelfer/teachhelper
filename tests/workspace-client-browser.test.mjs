@@ -56,10 +56,10 @@ for (const module of ['planning', 'grades']) {
       const controller = installWorkspaceController(window);
       const runtime = controller.getOwner();
       const state = { permission: 'prompt', missing: false, requests: [], selections: [], messages: [], runtime };
-      const { bytes } = runtime.buildEmptyDatabaseContainer('test');
-      const file = new File([bytes], 'Database.json', { type: 'application/json' });
+      let { bytes } = runtime.buildEmptyDatabaseContainer('test');
+      const readFixture = () => new File([bytes], 'Database.json', { type: 'application/json' });
       const fileHandle = {
-        name: file.name,
+        name: 'Database.json',
         async queryPermission() { return state.permission; },
         async requestPermission({ mode }) {
           state.requests.push({ mode, activated: navigator.userActivation.isActive });
@@ -67,9 +67,17 @@ for (const module of ['planning', 'grades']) {
         },
         async getFile() {
           if (state.missing) throw new DOMException('File missing', 'NotFoundError');
-          return file;
+          return readFixture();
+        },
+        async createWritable() {
+          let next;
+          return {
+            async write(value) { next = value.slice(); },
+            async close() { bytes = next; },
+          };
         },
       };
+      state.replacementHandle = { ...fileHandle, async getFile() { return readFixture(); } };
       const backupHandle = { name: 'Backups', async queryPermission() { return 'granted'; } };
       runtime.persistence.loadStoredHandle = async (key) => key === 'sync-file' ? fileHandle : backupHandle;
       runtime.persistence.storeHandle = async () => true;
@@ -87,6 +95,7 @@ for (const module of ['planning', 'grades']) {
       app.showInfoMessage = async (message) => { state.messages.push(message); };
       view.showOpenFilePicker = async () => {
         state.selections.push(view.navigator.userActivation.isActive);
+        if (state.selectExisting) return [state.replacementHandle];
         throw new DOMException('Cancelled', 'AbortError');
       };
       return {
@@ -123,6 +132,7 @@ for (const module of ['planning', 'grades']) {
           selections,
           grantShown: !button.hidden,
           grantEnabled: !button.disabled,
+          grantText: button.textContent,
           connected: runtime.databaseLoaded,
           backupName: runtime.backupDirectoryHandle?.name,
         };
@@ -139,6 +149,7 @@ for (const module of ['planning', 'grades']) {
     assert.match(denied.messages.at(-1), /Zugriff .* wurde nicht erteilt/);
     assert.equal(denied.connected, false);
     assert.equal(denied.grantEnabled, true);
+    assert.equal(denied.grantText, 'Zugriff erlauben');
     assert.deepEqual(denied.selections, [true]);
 
     await evaluate(() => {
@@ -146,14 +157,57 @@ for (const module of ['planning', 'grades']) {
       window.databaseTest.missing = true;
     });
     const missing = await activateButton('db-grant-access-btn');
-    assert.match(missing.messages.at(-1), /wurde nicht gefunden.*erneut aus/);
+    assert.match(missing.messages.at(-1), /derzeit nicht erreichbar.*erneut aus/);
     assert.equal(missing.connected, false);
     assert.equal(missing.grantEnabled, true);
+    assert.equal(missing.grantText, 'Erneut versuchen');
 
     await evaluate(() => { window.databaseTest.missing = false; });
     const granted = await activateButton('db-grant-access-btn');
     assert.equal(granted.connected, true);
     assert.equal(granted.grantShown, false);
     assert.equal(granted.backupName, 'Backups');
+
+    const interrupted = await evaluate(async (module) => {
+      const { runtime } = window.databaseTest;
+      const frame = document.querySelector('iframe');
+      const view = frame.contentWindow;
+      const app = module === 'planning' ? view.__teachhelperPlannerApp : view.__teachhelperGradesApp.frame;
+      await app.switchView('settings');
+      app.switchSettingsTab('database');
+      window.databaseTest.missing = true;
+      runtime.store.setSetting('showGradeStudentPortraits', true);
+      await runtime.lastQueuedSyncSave.catch(() => undefined);
+      const doc = frame.contentDocument;
+      return {
+        unsaved: runtime.createWorkspaceSnapshot().unsaved.dirty,
+        retry: doc.getElementById('db-grant-access-btn').textContent,
+        status: doc.getElementById('sync-file-status').textContent,
+      };
+    }, module);
+    assert.equal(interrupted.unsaved, true);
+    assert.equal(interrupted.retry, 'Erneut versuchen');
+    assert.match(interrupted.status, /derzeit nicht erreichbar/);
+
+    await evaluate(() => { window.databaseTest.selectExisting = true; });
+    await activateButton('db-select-existing-btn');
+    const recovered = await evaluate(async () => {
+      const { runtime, replacementHandle, selections } = window.databaseTest;
+      for (let attempt = 0; attempt < 50 && runtime.syncState.fileUnavailable; attempt += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      const doc = document.querySelector('iframe').contentDocument;
+      return {
+        selected: runtime.fileHandle === replacementHandle,
+        unsaved: runtime.createWorkspaceSnapshot().unsaved.dirty,
+        setting: runtime.store.getSetting('showGradeStudentPortraits'),
+        backupName: runtime.backupDirectoryHandle?.name,
+        retryHidden: doc.getElementById('db-grant-access-btn').hidden,
+        selections,
+      };
+    });
+    assert.deepEqual(recovered, {
+      selected: true, unsaved: false, setting: true, backupName: 'Backups', retryHidden: true, selections: [true, true],
+    });
   });
 }

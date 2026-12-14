@@ -1,3 +1,5 @@
+import { WORKSPACE_DATABASE_UNAVAILABLE_MESSAGE } from '../../shared/school-data/messages.js';
+
 const ARCHIVE_DIALOG_MARKUP = `
   <dialog id="archive-dialog" class="app-dialog archive-dialog" aria-labelledby="archive-dialog-title">
     <form id="archive-dialog-form" class="form-grid" method="dialog">
@@ -107,12 +109,13 @@ export function bindDatabaseReconnectButton(button, { operations, showMessage, r
     button.disabled = true;
     try {
       const reconnected = await operations.tryReconnectStoredSyncFile({ allowPrompt: true });
-      if (!reconnected && !operations.getPersistenceView().sync.connected) {
+      const { connected, fileUnavailable } = operations.getPersistenceView().sync;
+      if (!reconnected && (!connected || fileUnavailable)) {
         await showMessage('Zugriff auf die gespeicherte Datenbankdatei wurde nicht erteilt. Versuche es erneut oder klicke auf „Bestehende Datenbankdatei auswählen“.', 'Datenbankdatei', { variant: 'warn' });
       }
     } catch (error) {
       const message = error?.name === 'NotFoundError'
-        ? 'Die gespeicherte Datenbankdatei wurde nicht gefunden. Bitte wähle die bestehende Datei erneut aus.'
+        ? WORKSPACE_DATABASE_UNAVAILABLE_MESSAGE
         : error?.message || 'Die gespeicherte Datenbankdatei konnte nicht geladen werden. Bitte wähle die bestehende Datei erneut aus.';
       await showMessage(message, 'Datenbankdatei', { variant: 'error' });
     } finally {

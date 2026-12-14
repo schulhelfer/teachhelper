@@ -237,6 +237,7 @@ export function createWorkspacePublicApi({ getStore, getRuntime, scope }) {
           initialized: sync.initialized,
           connected: Boolean(sync.fileHandle),
           pending: Boolean(sync.storedFileHandle),
+          fileUnavailable: sync.fileUnavailable,
           pendingFileName: String(sync.storedFileHandle?.name || ''),
           fileName: String(sync.fileName || ''),
         },

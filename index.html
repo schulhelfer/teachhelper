@@ -674,13 +674,12 @@
               <button id="nachschreiber-notice-close" class="ghost dialog-icon-button app-action-icon" type="button"
                 aria-label="Schließen" data-tooltip="Schließen">❌</button>
             </div>
-            <label id="nachschreiber-notice-student-field" for="nachschreiber-notice-student" hidden>Prüfling
-              <select id="nachschreiber-notice-student">
-                <option value="">Auswählen</option>
-              </select>
-            </label>
+            <fieldset class="nachschreiber-notice-student-field">
+              <legend>Prüflinge auswählen</legend>
+              <div id="nachschreiber-notice-students" class="nachschreiber-notice-students"></div>
+            </fieldset>
             <label for="nachschreiber-notice-text">Nachricht
-              <textarea id="nachschreiber-notice-text" rows="8" autofocus></textarea>
+              <textarea id="nachschreiber-notice-text" rows="8"></textarea>
             </label>
             <p id="nachschreiber-notice-status" class="dialog-status" role="status"></p>
             <div class="dialog-actions">

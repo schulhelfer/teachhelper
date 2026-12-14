@@ -98,6 +98,7 @@ import {
   WORKSPACE_COMMAND_DELETE_OCCURRENCE_CATEGORY,
   WORKSPACE_COMMAND_REORDER_COURSES,
   WORKSPACE_COMMAND_UPDATE_COURSE,
+  WORKSPACE_DATABASE_UNAVAILABLE_MESSAGE,
   WORKSPACE_ERROR_PERSISTENCE_CONFLICT,
   WORKSPACE_ERROR_VAULT_DIRTY
 } from "../../shared/school-data/messages.js";
@@ -13584,6 +13585,7 @@ class GradesApp {
     const persistenceSyncState = persistenceOwner.getPersistenceView().sync;
     const persistenceSyncMeta = persistenceOwner.getPersistenceView().meta;
     const persistenceManualState = persistenceOwner.getPersistenceView().manual;
+    const fileUnavailable = persistenceSyncState.fileUnavailable;
     const unsupported = !this.isExternalFileSyncPresentationSupported();
     const gradesSettingsContext = this.isGradesTopTabActive();
     const encryptionSettingsContext = gradesSettingsContext && this.activeSettingsTab === "encryption";
@@ -13604,6 +13606,7 @@ class GradesApp {
     const disconnectedStatusTexts = new Set([
       "Bitte Datenbankdatei erneut auswählen.",
       "Gespeicherte Datenbank gefunden. Bitte Zugriff erlauben.",
+      WORKSPACE_DATABASE_UNAVAILABLE_MESSAGE,
       "Verbundene Datenbank wird geladen...",
       "Gespeicherte Datenbank wird geladen..."
     ]);
@@ -13633,7 +13636,9 @@ class GradesApp {
       } else if (startupDatabaseLoading && hasKnownLoadingFile) {
         this.refs.syncFileName.textContent = `Datenbankdatei: ${pendingStoredFileName} (wird geladen)`;
       } else if (hasPendingStoredFile) {
-        this.refs.syncFileName.textContent = `Datenbankdatei: ${pendingStoredFileName} (Zugriff ausstehend)`;
+        this.refs.syncFileName.textContent = fileUnavailable
+          ? `Datenbankdatei: ${pendingStoredFileName}`
+          : `Datenbankdatei: ${pendingStoredFileName} (Zugriff ausstehend)`;
       } else if (!persistenceSyncState.connected) {
         this.refs.syncFileName.textContent = "Datenbankdatei: nicht ausgewählt";
       } else {
@@ -13647,12 +13652,14 @@ class GradesApp {
       const currentStatus = String(this.refs.syncFileStatus.textContent || "").trim();
       if (unsupported) {
         this.setSyncStatus("");
+      } else if (fileUnavailable) {
+        this.setSyncStatus(WORKSPACE_DATABASE_UNAVAILABLE_MESSAGE, true);
       } else if (startupDatabaseLoading) {
         if (!currentStatus || hasConnectedStatusText(currentStatus) || disconnectedStatusTexts.has(currentStatus)) {
           this.setSyncStatus(loadingStatusText);
         }
       } else if (!persistenceSyncState.connected) {
-        if (!currentStatus || hasConnectedStatusText(currentStatus)) {
+        if (!currentStatus || hasConnectedStatusText(currentStatus) || currentStatus === WORKSPACE_DATABASE_UNAVAILABLE_MESSAGE) {
           this.setSyncStatus(
             hasPendingStoredFile
               ? "Gespeicherte Datenbank gefunden. Bitte Zugriff erlauben."
@@ -13674,19 +13681,21 @@ class GradesApp {
       && this.currentView === "settings"
       && this.activeSettingsTab === "database";
     const disabled = unsupported || (this.locked && !allowDatabaseControls);
-    const showStoredAccess = !unsupported && !this.tutorialDemoMode && hasPendingStoredFile && !startupDatabaseLoading;
+    const showStoredAccess = !unsupported && !this.tutorialDemoMode
+      && (hasPendingStoredFile || fileUnavailable) && !startupDatabaseLoading;
     const shouldPulse = !unsupported
       && persistenceSyncState.initialized
       && this.locked
       && this.lockReason === "databaseRequired";
     if (this.refs.dbGrantAccessBtn) {
+      this.refs.dbGrantAccessBtn.textContent = fileUnavailable ? "Erneut versuchen" : "Zugriff erlauben";
       this.refs.dbGrantAccessBtn.hidden = !showStoredAccess;
       this.refs.dbGrantAccessBtn.disabled = disabled;
       this.refs.dbGrantAccessBtn.classList.toggle("attention-pulse", showStoredAccess && shouldPulse);
     }
     if (this.refs.dbSelectExistingBtn) {
       this.refs.dbSelectExistingBtn.disabled = disabled;
-      this.refs.dbSelectExistingBtn.classList.toggle("attention-pulse", shouldPulse && !showStoredAccess);
+      this.refs.dbSelectExistingBtn.classList.toggle("attention-pulse", shouldPulse && (fileUnavailable || !showStoredAccess));
     }
     if (this.refs.dbCreateNewBtn) {
       this.refs.dbCreateNewBtn.disabled = disabled;

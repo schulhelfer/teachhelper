@@ -406,7 +406,7 @@ test('Nachschreiber nutzt die Picker-Seitenleiste auf Desktop und Mobilgeräten'
   });
 });
 
-test('Nachschreiber sucht einen gemeinsamen Termin und adressiert einzelne Nachrichten getrennt', { timeout: 60000 }, async (t) => {
+test('Nachschreiber sucht einen gemeinsamen Termin und passt alle Nachrichten an die Prüflingsauswahl an', { timeout: 60000 }, async (t) => {
   const evaluate = await openNachschreiber(t);
   const observed = await evaluate(async () => {
     const { getIsoWeek } = await import('/src/modules/nachschreiber/schedule.js');
@@ -435,7 +435,7 @@ test('Nachschreiber sucht einen gemeinsamen Termin und adressiert einzelne Nachr
     const submit = byId('submit');
     const resultRows = byId('result-rows');
     const noticeText = byId('notice-text');
-    const noticeRecipient = byId('notice-student');
+    const noticeStudents = byId('notice-students');
     const noticeCopy = byId('notice-copy');
     const select = (control, value) => {
       control.value = value;
@@ -454,11 +454,7 @@ test('Nachschreiber sucht einen gemeinsamen Termin und adressiert einzelne Nachr
     const openNotice = (label) => {
       Array.from(resultRows.rows[0].querySelectorAll('button')).find((button) => button.textContent === label).click();
     };
-    const chooseRecipient = (key) => {
-      noticeRecipient.value = key;
-      noticeRecipient.dispatchEvent(new Event('change', { bubbles: true }));
-      return noticeText.value;
-    };
+    const checkboxes = () => [...noticeStudents.querySelectorAll('input[type="checkbox"]')];
     const closeNotice = () => byId('notice-close').click();
     document.getElementById('tab-nachschreiber').click();
     await waitFor(() => !byId('shell').hidden);
@@ -489,25 +485,34 @@ test('Nachschreiber sucht einen gemeinsamen Termin und adressiert einzelne Nachr
 
     select(byId('sender-first-name'), 'Test-Vorname');
     select(byId('sender-last-name'), 'Test-Nachname');
-    openNotice('Aufsicht anfragen');
-    const supervision = { text: noticeText.value, selectorHidden: byId('notice-student-field').hidden };
-    closeNotice();
-    openNotice('Reguläre Lehrkraft informieren');
-    const noRecipient = { text: noticeText.value, copyDisabled: noticeCopy.disabled, focused: document.activeElement === noticeRecipient };
-    const options = [...noticeRecipient.options].slice(1).map((option) => option.textContent);
-    const teacherAlpha = chooseRecipient('0');
-    noticeText.value += '\nEntwurf für Alpha';
-    const teacherBeta = chooseRecipient('1');
-    const restoredAlpha = chooseRecipient('0');
-    closeNotice();
-    const clearedNotice = noticeText.value === '' && noticeRecipient.options.length === 1;
-    openNotice('Prüfling informieren');
-    const sharedStudentNotice = {
-      text: noticeText.value,
-      selectorHidden: byId('notice-student-field').hidden,
-      copyDisabled: noticeCopy.disabled,
-    };
-    closeNotice();
+    const selectionScenarios = ['Aufsicht anfragen', 'Reguläre Lehrkraft informieren', 'Prüfling informieren'].map((label) => {
+      openNotice(label);
+      const [alpha, beta, unnamed] = checkboxes();
+      const initial = {
+        text: noticeText.value,
+        checked: checkboxes().map((checkbox) => checkbox.checked),
+        labels: checkboxes().map((checkbox) => checkbox.labels[0].textContent),
+        focused: document.activeElement === alpha,
+      };
+      alpha.click();
+      const pair = noticeText.value;
+      noticeText.value += '\nEntwurf für die Teilgruppe';
+      noticeText.dispatchEvent(new Event('input', { bubbles: true }));
+      unnamed.click();
+      const single = noticeText.value;
+      beta.click();
+      const empty = { text: noticeText.value, disabled: noticeText.disabled && noticeCopy.disabled, status: byId('notice-status').textContent };
+      beta.click();
+      unnamed.click();
+      const restored = noticeText.value;
+      const copyEnabled = !noticeCopy.disabled;
+      closeNotice();
+      const cleared = noticeText.value === '' && checkboxes().length === 0;
+      openNotice(label);
+      const reopened = { allChecked: checkboxes().every((checkbox) => checkbox.checked), text: noticeText.value };
+      closeNotice();
+      return { initial, pair, single, empty, restored, copyEnabled, cleared, reopened };
+    });
 
     select(second.querySelector('select'), '12');
     const clearedOnGroupChange = resultRows.rows.length === 0;
@@ -519,11 +524,11 @@ test('Nachschreiber sucht einen gemeinsamen Termin und adressiert einzelne Nachr
     const lastCannotBeRemoved = students.children.length === 1 && second.querySelector('button').hidden;
     const remainingRows = search();
     openNotice('Prüfling informieren');
-    const remainingNotice = { text: noticeText.value, selectorHidden: byId('notice-student-field').hidden };
+    const remainingNotice = { text: noticeText.value, checked: checkboxes().map((checkbox) => checkbox.checked) };
     closeNotice();
     return {
       singleRows, focusAfterAdd, clearedOnAdd, incompleteRows, incompleteInvalid, validLabels, sharedRows, sharedCountHeading,
-      supervision, noRecipient, options, teacherAlpha, teacherBeta, restoredAlpha, clearedNotice, sharedStudentNotice,
+      selectionScenarios,
       clearedOnGroupChange, clearedOnRemove, lastCannotBeRemoved, remainingRows, remainingNotice,
     };
   });
@@ -535,32 +540,43 @@ test('Nachschreiber sucht einen gemeinsamen Termin und adressiert einzelne Nachr
   assert.equal(observed.validLabels, true);
   assert.deepEqual(observed.sharedRows, [['Gemeinsamer Termin', '1']]);
   assert.match(observed.sharedCountHeading, /höchste Anzahl/);
-  assert.equal(observed.supervision.selectorHidden, true);
-  assert.match(observed.supervision.text, /Prüfperson Alpha \(9b\), Prüfperson Beta \(11c\) und \[Prüflingsname 3\] \(9b\)/);
-  assert.match(observed.supervision.text, /\nTest-Vorname$/);
-  assert.deepEqual(observed.noRecipient, { text: '', copyDisabled: true, focused: true });
-  assert.match(observed.teacherBeta, /Prüfperson Beta \(11c\)/);
-  assert.match(observed.teacherBeta, /\nTest-Vorname$/);
-  assert.doesNotMatch(observed.teacherBeta, /Prüfperson Alpha|Prüflingsname|\(9b\)/);
-  assert.deepEqual(observed.options, ['Prüfperson Alpha (9b)', 'Prüfperson Beta (11c)', 'Prüfling 3 (9b)']);
-  assert.match(observed.teacherAlpha, /Prüfperson Alpha \(9b\)/);
-  assert.doesNotMatch(observed.teacherBeta, /Entwurf für Alpha/);
-  assert.equal(observed.restoredAlpha, `${observed.teacherAlpha}\nEntwurf für Alpha`);
-  assert.equal(observed.clearedNotice, true);
-  assert.equal(observed.sharedStudentNotice.selectorHidden, true);
-  assert.equal(observed.sharedStudentNotice.copyDisabled, false);
-  assert.match(observed.sharedStudentNotice.text, /^Hallo Prüfperson Alpha, hallo Prüfperson Beta, hallo \[Prüflingsname 3\],\n\nhoffentlich geht es Euch bald wieder besser!/);
-  assert.match(observed.sharedStudentNotice.text, /Für das Nachschreiben Eurer versäumten schriftlichen Arbeiten habe ich Euch für einen Termin angemeldet/);
-  assert.match(observed.sharedStudentNotice.text, /Ihr erhaltet dort Eure Arbeiten und schreibt sie unter der Aufsicht der Lehrkraft nach\./);
-  assert.match(observed.sharedStudentNotice.text, /Die Lehrkräfte, bei denen Ihr zu diesem Zeitpunkt regulär Unterricht hättet.*Euch bitten, Eure jeweiligen Lehrkräfte auch selbst über Euren Nachschreibtermin/);
-  assert.match(observed.sharedStudentNotice.text, /\n\nEuer Nachschreibtermin:\n\n- Datum:/);
-  assert.match(observed.sharedStudentNotice.text, /Bitte denkt daran, dass Ihr .* vorlegen müsst, um nachschreiben zu können\./);
-  assert.match(observed.sharedStudentNotice.text, /\nTest-Vorname Test-Nachname$/);
+  for (const { initial, pair, single, empty, restored, copyEnabled, cleared, reopened } of observed.selectionScenarios) {
+    assert.deepEqual(initial.checked, [true, true, true]);
+    assert.deepEqual(initial.labels, ['Prüfperson Alpha (9b)', 'Prüfperson Beta (11c)', 'Prüfling 3 (9b)']);
+    assert.equal(initial.focused, true);
+    assert.match(pair, /Prüfperson Beta.*\[Prüflingsname 3\]/);
+    assert.doesNotMatch(pair, /Prüfperson Alpha/);
+    assert.match(single, /Prüfperson Beta/);
+    assert.doesNotMatch(single, /Prüfperson Alpha|Prüflingsname|Entwurf/);
+    assert.deepEqual(empty, { text: '', disabled: true, status: 'Wähle mindestens einen Prüfling aus.' });
+    assert.equal(restored, `${pair}\nEntwurf für die Teilgruppe`);
+    assert.equal(copyEnabled, true);
+    assert.equal(cleared, true);
+    assert.deepEqual(reopened, { allChecked: true, text: initial.text });
+  }
+  const [supervision, teacher, student] = observed.selectionScenarios;
+  for (const { initial, pair, single } of [supervision, teacher]) {
+    assert.match(initial.text, /Prüfperson Alpha \(9b\), Prüfperson Beta \(11c\) und \[Prüflingsname 3\] \(9b\)/);
+    assert.match(pair, /versäumte schriftliche Arbeiten/);
+    assert.match(pair, /ihre Arbeiten nachschreiben/);
+    assert.match(single, /Prüfperson Beta \(11c\)/);
+    assert.match(single, /eine versäumte schriftliche Arbeit.*\n.*die Arbeit nachschreibt/);
+    assert.match(initial.text, /\nTest-Vorname$/);
+  }
+  assert.match(student.initial.text, /^Hallo Prüfperson Alpha, hallo Prüfperson Beta, hallo \[Prüflingsname 3\],\n\nhoffentlich geht es Euch bald wieder besser!/);
+  assert.match(student.pair, /Für das Nachschreiben Eurer versäumten schriftlichen Arbeiten habe ich Euch für einen Termin angemeldet/);
+  assert.match(student.pair, /Ihr erhaltet dort Eure Arbeiten und schreibt sie unter der Aufsicht der Lehrkraft nach\./);
+  assert.match(student.pair, /Die Lehrkräfte, bei denen Ihr zu diesem Zeitpunkt regulär Unterricht hättet.*Euch bitten, Eure jeweiligen Lehrkräfte auch selbst über Euren Nachschreibtermin/);
+  assert.match(student.pair, /\n\nEuer Nachschreibtermin:\n\n- Datum:/);
+  assert.match(student.pair, /Bitte denkt daran, dass Ihr .* vorlegen müsst, um nachschreiben zu können\./);
+  assert.match(student.single, /hoffentlich geht es Dir bald wieder besser!/);
+  assert.match(student.single, /Dein Nachschreibtermin/);
+  assert.match(student.initial.text, /\nTest-Vorname Test-Nachname$/);
   assert.equal(observed.clearedOnGroupChange, true);
   assert.equal(observed.clearedOnRemove, true);
   assert.equal(observed.lastCannotBeRemoved, true);
   assert.deepEqual(observed.remainingRows, [['Termin A', '1'], ['Gemeinsamer Termin', '1']]);
-  assert.equal(observed.remainingNotice.selectorHidden, true);
+  assert.deepEqual(observed.remainingNotice.checked, [true]);
   assert.match(observed.remainingNotice.text, /^Hallo Prüfperson Beta,/);
 });
 

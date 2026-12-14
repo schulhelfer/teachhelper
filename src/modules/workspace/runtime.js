@@ -160,6 +160,7 @@ export class WorkspaceRuntime {
       }),
       clearGradeVaultAutoLockWarning: () => this.clearGradeVaultAutoLockWarning(),
       isGradeVaultEncryptionEnabled: () => this.isGradeVaultEncryptionEnabled(),
+      hasSuspendedGradeChanges: () => this.gradeVault.hasSuspendedChanges(),
       refreshNameLearningDueSummary: () => this.refreshNameLearningDueSummary(),
       getDefaultSchoolYearStartYear: (...args) => this.getDefaultSchoolYearStartYear(...args),
       assertContainerKeepsPersistedCourses: (...args) => this.assertContainerKeepsPersistedCourses(...args),
@@ -462,6 +463,7 @@ export class WorkspaceRuntime {
       initialized: true,
       fileHandle: this.fileHandle,
       storedFileHandle: this.storedFileHandle,
+      fileUnavailable: this.persistence.fileUnavailable,
       fileName: this.fileName,
       statusText: '',
       statusError: false,
@@ -580,6 +582,7 @@ export class WorkspaceRuntime {
         dirty: this.manualDirty,
         fileName: this.fileName,
         pendingFileName: String(this.storedFileHandle?.name || ''),
+        fileUnavailable: this.persistence.fileUnavailable,
         backupConnected: Boolean(this.backupDirectoryHandle),
         backupDirectoryName: String(this.backupDirectoryHandle?.name || ''),
         pendingBackupDirectoryName: String(this.storedBackupDirectoryHandle?.name || ''),
@@ -966,7 +969,9 @@ export class WorkspaceRuntime {
     if (this.isManualPersistenceMode() || !this.fileHandle) return false;
     const operation = this.enqueueConnectedFileSave(reason);
     this.lastQueuedSyncSave = operation;
-    void operation.catch((error) => this.recordPersistenceFailure(error));
+    void operation.catch((error) => {
+      if (error?.name !== 'NotFoundError') this.recordPersistenceFailure(error);
+    });
     return true;
   }
 
@@ -1060,7 +1065,7 @@ export class WorkspaceRuntime {
     if (this.ephemeral || this.startupPermissionRecovery) return false;
     if (!this.eventTarget?.addEventListener) return false;
     const queue = [];
-    if (this.storedFileHandle && !this.fileHandle) queue.push('sync-file');
+    if (this.storedFileHandle && !this.fileHandle && !this.persistence.fileUnavailable) queue.push('sync-file');
     if (this.storedBackupDirectoryHandle && !this.backupDirectoryHandle) queue.push('backup-directory');
     if (!queue.length) return false;
 

@@ -84,7 +84,9 @@ async function restoreAndVerifyOriginalBytes(handle, originalBytes, expectedFail
 }
 
 export async function writeAndVerifyFileBytes(handle, sourceBytes, verify, {
-  validateOriginal = null
+  validateOriginal = null,
+  readWithRetry = (read) => read(),
+  deferRollback = null
 } = {}) {
   const bytes = asUint8Array(sourceBytes);
   if (
@@ -99,7 +101,7 @@ export async function writeAndVerifyFileBytes(handle, sourceBytes, verify, {
 
   let originalBytes;
   try {
-    originalBytes = await readHandleBytes(handle);
+    originalBytes = await readWithRetry(() => readHandleBytes(handle));
     if (typeof validateOriginal === "function" && await validateOriginal(originalBytes) !== true) {
       return { ok: false, stage: "precondition", error: null, bytes: null, rolledBack: true };
     }
@@ -115,7 +117,7 @@ export async function writeAndVerifyFileBytes(handle, sourceBytes, verify, {
     await writable.close();
     closed = true;
 
-    const persistedBytes = await readHandleBytes(handle);
+    const persistedBytes = await readWithRetry(() => readHandleBytes(handle));
     const verified = await verify(persistedBytes);
     if (verified !== true) {
       const rolledBack = await restoreAndVerifyOriginalBytes(
@@ -140,7 +142,9 @@ export async function writeAndVerifyFileBytes(handle, sourceBytes, verify, {
         
       }
     }
-    const rolledBack = await restoreAndVerifyOriginalBytes(handle, originalBytes, bytes);
+    const rolledBack = deferRollback?.(error)
+      ? false
+      : await restoreAndVerifyOriginalBytes(handle, originalBytes, bytes);
     return {
       ok: false,
       stage: closed ? "read-or-verify" : "write",

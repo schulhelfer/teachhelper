@@ -13,13 +13,40 @@ import {
   APP_DB_SCHEMA_LEGACY,
   APP_DB_STARTUP_SHELL_SCHEMA,
 } from '../../shared/school-data/defaults.js';
-import { WORKSPACE_ERROR_PERSISTENCE_CONFLICT } from '../../shared/school-data/messages.js';
+import {
+  WORKSPACE_DATABASE_UNAVAILABLE_MESSAGE,
+  WORKSPACE_ERROR_PERSISTENCE_CONFLICT,
+  WORKSPACE_ERROR_VAULT_LOCKED,
+} from '../../shared/school-data/messages.js';
 
 const HANDLE_DB_NAME = 'teachhelper-sync-handles-v1';
 const HANDLE_STORE_NAME = 'handles';
 const HANDLE_FILE_KEY = 'sync-file';
 const HANDLE_BACKUP_KEY = 'backup-dir';
 const THDB_CONFIRM_BYTES = 100 * 1024 * 1024;
+const FILE_READ_RETRY_DELAYS = [250, 1000];
+
+function isFileMissing(error) {
+  return error?.name === 'NotFoundError';
+}
+
+async function retryFileRead(read, isCurrent = () => true, onMissing = () => {}) {
+  for (const delay of FILE_READ_RETRY_DELAYS) {
+    try {
+      return await read();
+    } catch (error) {
+      if (!isFileMissing(error) || !isCurrent()) throw error;
+      onMissing();
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      if (!isCurrent()) throw error;
+    }
+  }
+  return read();
+}
+
+function persistenceConflict(message = 'Die Datenbankdatei wurde außerhalb dieses Workspace geändert.') {
+  return Object.assign(new Error(message), { code: WORKSPACE_ERROR_PERSISTENCE_CONFLICT });
+}
 
 function emptyGradeState(store) {
   return store.normalizeGradeVaultState(null);
@@ -90,6 +117,7 @@ export class WorkspacePersistence {
     captureSaveState,
     clearGradeVaultAutoLockWarning,
     isGradeVaultEncryptionEnabled,
+    hasSuspendedGradeChanges,
     refreshNameLearningDueSummary,
     getDefaultSchoolYearStartYear,
     assertContainerKeepsPersistedCourses,
@@ -121,6 +149,7 @@ export class WorkspacePersistence {
     this.builtContainers = new WeakMap();
     this.clearGradeVaultAutoLockWarning = clearGradeVaultAutoLockWarning;
     this.isGradeVaultEncryptionEnabled = isGradeVaultEncryptionEnabled;
+    this.hasSuspendedGradeChanges = hasSuspendedGradeChanges;
     this.refreshNameLearningDueSummary = refreshNameLearningDueSummary;
     this.getDefaultSchoolYearStartYear = getDefaultSchoolYearStartYear;
     this.assertContainerKeepsPersistedCourses = assertContainerKeepsPersistedCourses;
@@ -139,6 +168,8 @@ export class WorkspacePersistence {
     this.loadedGeneration = 0;
     this.loadInProgress = false;
     this.persistenceFailure = null;
+    this.fileUnavailable = false;
+    this.unverifiedSave = null;
     this.manualLoaded = false;
     this.manualDirty = false;
     this.publicDirty = false;
@@ -178,11 +209,10 @@ export class WorkspacePersistence {
   }
 
   recordPersistenceFailure(error) {
+    const message = isFileMissing(error) ? WORKSPACE_DATABASE_UNAVAILABLE_MESSAGE : error?.message;
     this.persistenceFailure = {
       code: String(error?.code || ''),
-      message: error instanceof Error && error.message
-        ? error.message
-        : 'Die Datenbankdatei konnte nicht gespeichert werden.',
+      message: typeof message === 'string' && message ? message : 'Die Datenbankdatei konnte nicht gespeichert werden.',
       at: Date.now(),
     };
     this.markChanged('shell');
@@ -283,6 +313,8 @@ export class WorkspacePersistence {
       this.loadVaultConfig(config, publicState?.settings?.gradeVaultEncryptionEnabled);
       this.knownRevision = Math.max(0, Number(parsed.header.revision) || 0);
       this.knownFileHash = fileHash;
+      this.fileUnavailable = false;
+      this.unverifiedSave = null;
       if (fileName) this.fileName = fileName;
       this.publicDirty = false;
       this.manualDirty = false;
@@ -356,12 +388,12 @@ export class WorkspacePersistence {
     });
   }
 
-  async isCurrentWorkspaceFileHandle(handle) {
-    if (!handle || !this.fileHandle) return false;
-    if (handle === this.fileHandle) return true;
+  async isCurrentWorkspaceFileHandle(handle, current = this.fileHandle) {
+    if (!handle || !current) return false;
+    if (handle === current) return true;
     if (typeof handle.isSameEntry !== 'function') return false;
     try {
-      return Boolean(await handle.isSameEntry(this.fileHandle));
+      return Boolean(await handle.isSameEntry(current));
     } catch {
       return false;
     }
@@ -460,8 +492,14 @@ export class WorkspacePersistence {
   }
 
   async acceptWorkspaceSyncFileHandleNow(handle, mode = 'existing', _options = {}) {
-    const preserveBackupDirectory = String(mode || '') === 'reconnect';
-    if (preserveBackupDirectory && this.fileHandle) return false;
+    const reconnecting = mode === 'reconnect';
+    if (reconnecting && this.fileHandle) return false;
+    if (this.fileUnavailable && this.fileHandle && this.databaseLoaded) {
+      return this.rebindLoadedFile(handle);
+    }
+    const preserveBackupDirectory = reconnecting || (
+      this.fileUnavailable && await this.isCurrentWorkspaceFileHandle(handle, this.storedFileHandle)
+    );
     const previousBackupConnection = this.getBackupConnection();
     const previousFileHandle = this.fileHandle;
     const previousStoredFileHandle = this.storedFileHandle;
@@ -475,10 +513,11 @@ export class WorkspacePersistence {
     this.storedFileHandle = handle;
     this.fileName = String(handle.name || this.buildSyncFileSuggestedName());
     try {
-      if (!await this.storeHandle(HANDLE_FILE_KEY, handle)) {
+      const bytes = await retryFileRead(() => this.readHandleBytes(handle));
+      if (!reconnecting && !await this.storeHandle(HANDLE_FILE_KEY, handle)) {
         throw new Error('Die Auswahl der Datenbankdatei konnte nicht dauerhaft gespeichert werden.');
       }
-      await this.loadBytes(await this.readHandleBytes(handle), 'file');
+      await this.loadBytes(bytes, 'file');
     } catch (error) {
       if (!preserveBackupDirectory) {
         this.restoreBackupConnection(previousBackupConnection);
@@ -496,61 +535,116 @@ export class WorkspacePersistence {
     return true;
   }
 
+  async rebindLoadedFile(handle) {
+    this.assertRecoveryCanSave();
+    const bytes = await retryFileRead(() => this.readHandleBytes(handle));
+    const hash = await getThdb1FileHashAsync(bytes);
+    if (!hash || (hash !== this.knownFileHash && hash !== this.unverifiedSave?.hash)) {
+      throw persistenceConflict('Die ausgewählte Datei enthält einen anderen Datenbankstand. Die ungespeicherten Änderungen bleiben in dieser Sitzung erhalten.');
+    }
+    if (!await this.storeHandle(HANDLE_FILE_KEY, handle)) {
+      throw new Error('Die Auswahl der Datenbankdatei konnte nicht dauerhaft gespeichert werden.');
+    }
+    this.fileHandle = handle;
+    this.storedFileHandle = handle;
+    this.fileName = String(handle.name || this.fileName);
+    return this.saveToConnectedFile('sync-recovery');
+  }
+
+  assertRecoveryCanSave() {
+    if (this.hasSuspendedGradeChanges?.()) {
+      throw Object.assign(new Error('Entsperre den Notenbereich, um die ungespeicherten Änderungen zu speichern.'), {
+        code: WORKSPACE_ERROR_VAULT_LOCKED,
+      });
+    }
+  }
+
   async saveToConnectedFile(reason = 'save') {
     if (this.loadInProgress) return false;
     if (!this.fileHandle) return false;
     if (!this.databaseLoaded) return false;
     const fileHandle = this.fileHandle;
     const generation = this.loadGeneration;
-    const expectedFileHash = this.knownFileHash;
     const isCurrentSaveTarget = () => (
       this.fileHandle === fileHandle
       && this.databaseLoaded
       && this.loadGeneration === generation
     );
-    const remote = await this.readHandleBytes(fileHandle);
-    if (!isCurrentSaveTarget()) return false;
-    if (expectedFileHash) {
-      const remoteHash = await getThdb1FileHashAsync(remote);
+    try {
+      return await this.saveConnectedFile(fileHandle, reason, isCurrentSaveTarget);
+    } catch (error) {
       if (!isCurrentSaveTarget()) return false;
-      if (remoteHash && remoteHash !== expectedFileHash) {
-        const error = new Error('Die Datenbankdatei wurde außerhalb dieses Workspace geändert.');
-        error.code = WORKSPACE_ERROR_PERSISTENCE_CONFLICT;
-        throw error;
+      if (isFileMissing(error)) {
+        this.fileUnavailable = true;
+        this.recordPersistenceFailure(error);
       }
+      throw error;
     }
+  }
+
+  async saveConnectedFile(fileHandle, reason, isCurrentSaveTarget) {
+    let recovering = Boolean(this.fileUnavailable || this.unverifiedSave);
+    if (recovering) this.assertRecoveryCanSave();
+    const readWithRetry = (readBytes) => retryFileRead(readBytes, isCurrentSaveTarget, () => { recovering = true; });
+    const read = () => readWithRetry(() => this.readHandleBytes(fileHandle));
+    const remote = await read();
+    const remoteHash = await getThdb1FileHashAsync(remote);
+    if (!isCurrentSaveTarget()) return false;
+    if (remoteHash && remoteHash === this.unverifiedSave?.hash) {
+      this.commitConnectedSave(this.unverifiedSave);
+      if (!this.manualDirty) return true;
+    }
+    if (!remoteHash || (this.knownFileHash && remoteHash !== this.knownFileHash)) {
+      throw persistenceConflict();
+    }
+
     const remoteCourseIds = this.readPersistedCourseIds(remote);
     const built = await this.buildContainer(reason);
     if (!isCurrentSaveTarget()) return false;
     this.assertContainerKeepsPersistedCourses(built, remoteCourseIds);
     const builtHash = await getThdb1FileHashAsync(built.bytes);
     if (!isCurrentSaveTarget()) return false;
-    const writeResult = await writeAndVerifyFileBytes(
-      fileHandle,
-      built.bytes,
-      async (persisted) => (await getThdb1FileHashAsync(persisted)) === builtHash,
-      {
-        validateOriginal: expectedFileHash
-          ? async (original) => (await getThdb1FileHashAsync(original)) === expectedFileHash
-          : null,
-      },
-    );
-    if (!writeResult.ok) {
-      if (writeResult.stage === 'precondition') {
-        const error = new Error('Die Datenbankdatei wurde außerhalb dieses Workspace geändert.');
-        error.code = WORKSPACE_ERROR_PERSISTENCE_CONFLICT;
-        throw error;
+    const save = { built, hash: builtHash };
+    const verify = async (persisted) => {
+      const verified = (await getThdb1FileHashAsync(persisted)) === builtHash;
+      if (!verified && recovering) throw persistenceConflict();
+      return verified;
+    };
+    for (const retryWrite of [true, false]) {
+      const result = await writeAndVerifyFileBytes(fileHandle, built.bytes, verify, {
+        readWithRetry,
+        deferRollback: (error) => isFileMissing(error) || error?.code === WORKSPACE_ERROR_PERSISTENCE_CONFLICT,
+        validateOriginal: async (original) => (
+          (await getThdb1FileHashAsync(original)) === remoteHash && isCurrentSaveTarget()
+        ),
+      });
+      if (!isCurrentSaveTarget()) return false;
+      if (result.ok) break;
+      if (result.stage === 'precondition') throw persistenceConflict();
+      if (!isFileMissing(result.error) || result.stage === 'pre-read') {
+        throw result.error || new Error('Datenbankdatei konnte nicht verifiziert werden.');
       }
-      throw writeResult.error || new Error('Datenbankdatei konnte nicht verifiziert werden.');
+      this.unverifiedSave = save;
+      if (result.stage !== 'write') throw result.error;
+      const currentHash = await getThdb1FileHashAsync(await read());
+      if (!isCurrentSaveTarget()) return false;
+      if (currentHash === builtHash) break;
+      if (currentHash !== remoteHash) throw persistenceConflict();
+      if (!retryWrite) throw result.error;
     }
-    if (!isCurrentSaveTarget()) return false;
-    this.knownRevision = built.header.revision;
-    this.knownFileHash = builtHash;
+    this.commitConnectedSave(save);
+    return true;
+  }
+
+  commitConnectedSave({ built, hash }) {
     this.commitBuiltContainer(built, { clearDeleted: true });
+    this.knownRevision = built.header.revision;
+    this.knownFileHash = hash;
+    this.unverifiedSave = null;
+    this.fileUnavailable = false;
     this.clearGradeVaultAutoLockWarning();
     this.clearPersistenceFailure();
     this.markChanged('shell');
-    return true;
   }
 
   async saveManualDatabase() {
@@ -603,7 +697,7 @@ export class WorkspacePersistence {
   tryReconnectStoredSyncFile(options = {}) {
     if (this.ephemeral) return Promise.resolve(false);
     if (this.syncReconnectInFlight) return this.syncReconnectInFlight;
-    if (this.fileHandle) return Promise.resolve(false);
+    if (this.fileHandle && !this.fileUnavailable) return Promise.resolve(false);
     const attempt = this.runStoredSyncFileReconnect(options);
     this.syncReconnectInFlight = attempt;
     const release = () => {
@@ -615,8 +709,10 @@ export class WorkspacePersistence {
 
   async runStoredSyncFileReconnect({ allowPrompt = false } = {}) {
     if (this.ephemeral) return false;
-    const handle = this.storedFileHandle || await this.loadStoredHandle(HANDLE_FILE_KEY);
-    if (!handle || this.fileHandle) return false;
+    const connectedHandle = this.fileHandle;
+    const generation = this.loadGeneration;
+    const handle = connectedHandle || this.storedFileHandle || await this.loadStoredHandle(HANDLE_FILE_KEY);
+    if (!handle || this.fileHandle !== connectedHandle || (connectedHandle && !this.fileUnavailable)) return false;
     this.storedFileHandle = handle;
     this.fileName = String(handle.name || this.fileName || '');
     try {
@@ -627,7 +723,22 @@ export class WorkspacePersistence {
     } catch {
       return false;
     }
-    return this.acceptWorkspaceSyncFileHandle(handle, 'reconnect');
+    if (connectedHandle) {
+      return this.enqueueOperation(() => (
+        this.fileHandle === connectedHandle && this.loadGeneration === generation && this.fileUnavailable
+          ? this.saveToConnectedFile('sync-recovery')
+          : false
+      ));
+    }
+    try {
+      return await this.acceptWorkspaceSyncFileHandle(handle, 'reconnect');
+    } catch (error) {
+      if (isFileMissing(error) && !this.fileHandle && this.storedFileHandle === handle) {
+        this.fileUnavailable = true;
+        this.markChanged('shell');
+      }
+      throw error;
+    }
   }
 
   async ensureHandleReadWritePermission(handle, { allowPrompt = true } = {}) {

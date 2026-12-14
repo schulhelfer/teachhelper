@@ -687,6 +687,196 @@ test('a reconnect whose load fails does not keep the file connected', async () =
   assert.deepEqual(handle.read(), bytes);
 });
 
+test('startup reconnect retries a temporarily missing database without asking for permission', async () => {
+  const { handle } = await seedDatabase();
+  const { runtime } = createRuntime();
+  const getFile = handle.getFile;
+  let reads = 0;
+  handle.getFile = async () => {
+    if (!runtime.databaseLoaded) {
+      reads += 1;
+      if (reads <= 2) throw new DOMException('Datei fehlt vorübergehend.', 'NotFoundError');
+    }
+    return getFile();
+  };
+  handle.requestPermission = () => assert.fail('Startup must not prompt for file access');
+  runtime.persistence.loadStoredHandle = async (key) => key === 'sync-file' ? handle : null;
+
+  assert.equal(await runtime.initialize(), true);
+  assert.equal(reads, 3);
+  assert.equal(runtime.syncState.fileUnavailable, false);
+  assert.equal(runtime.databaseLoaded, true);
+});
+
+test('a brief interruption before and after the write only writes the database once', async () => {
+  const { handle, runtime, store } = await seedDatabase();
+  const getFile = handle.getFile;
+  const createWritable = handle.createWritable;
+  let missingReads = 1;
+  let writes = 0;
+  handle.getFile = async () => {
+    if (missingReads > 0) {
+      missingReads -= 1;
+      throw new DOMException('Datei fehlt vorübergehend.', 'NotFoundError');
+    }
+    return getFile();
+  };
+  handle.createWritable = async () => {
+    const stream = await createWritable();
+    return {
+      ...stream,
+      async close() {
+        await stream.close();
+        writes += 1;
+        missingReads = 1;
+      },
+    };
+  };
+
+  store.setSetting('showGradeStudentPortraits', true);
+  assert.equal(await runtime.lastQueuedSyncSave, true);
+  assert.equal(writes, 1);
+  assert.equal(runtime.syncState.fileUnavailable, false);
+  assert.equal(runtime.createWorkspaceSnapshot().unsaved.dirty, false);
+  const reopened = createRuntime().runtime;
+  await reopened.loadBytes(handle.read(), 'file');
+  assert.equal(reopened.store.getSetting('showGradeStudentPortraits'), true);
+});
+
+test('verification after an interruption leaves a newer external file intact', async () => {
+  const { handle, runtime, store } = await seedDatabase();
+  const newer = await seedDatabase({ courseNames: ['Anderer Kurs'] });
+  const getFile = handle.getFile;
+  const createWritable = handle.createWritable;
+  let interrupted = false;
+  let writes = 0;
+  handle.getFile = async () => {
+    if (interrupted) {
+      interrupted = false;
+      handle.setBytes(newer.bytes);
+      throw new DOMException('Datei ist beim Prüfen nicht erreichbar.', 'NotFoundError');
+    }
+    return getFile();
+  };
+  handle.createWritable = async () => {
+    const stream = await createWritable();
+    return {
+      ...stream,
+      async close() {
+        await stream.close();
+        writes += 1;
+        interrupted = true;
+      },
+    };
+  };
+
+  store.setSetting('showGradeStudentPortraits', true);
+  await assert.rejects(runtime.lastQueuedSyncSave, { code: 'PERSISTENCE_CONFLICT' });
+  assert.equal(writes, 1);
+  assert.deepEqual(handle.read(), newer.bytes);
+  assert.equal(runtime.createWorkspaceSnapshot().unsaved.dirty, true);
+});
+
+for (const externalChange of [false, true]) {
+  test(`an interrupted write ${externalChange ? 'preserves a newer external file' : 'retries once on the same baseline'}`, async () => {
+    const { handle, runtime, store } = await seedDatabase();
+    const newerBytes = externalChange ? (await seedDatabase({ courseNames: ['Anderer Kurs'] })).bytes : null;
+    const createWritable = handle.createWritable;
+    let attempts = 0;
+    handle.createWritable = async () => {
+      attempts += 1;
+      if (attempts === 1) {
+        if (newerBytes) handle.setBytes(newerBytes);
+        throw new DOMException('Datei ist beim Schreiben nicht erreichbar.', 'NotFoundError');
+      }
+      return createWritable();
+    };
+
+    store.setSetting('showGradeStudentPortraits', true);
+    if (externalChange) {
+      await assert.rejects(runtime.lastQueuedSyncSave, { code: 'PERSISTENCE_CONFLICT' });
+      assert.equal(attempts, 1);
+      assert.deepEqual(handle.read(), newerBytes);
+      assert.equal(runtime.createWorkspaceSnapshot().unsaved.dirty, true);
+    } else {
+      assert.equal(await runtime.lastQueuedSyncSave, true);
+      assert.equal(attempts, 2);
+      assert.equal(runtime.createWorkspaceSnapshot().unsaved.dirty, false);
+    }
+  });
+}
+
+test('selecting the same saved stand after a file outage retains and writes a pending roster edit', async () => {
+  const { handle, runtime, store, courseIds, bytes } = await seedDatabase();
+  const [courseId] = courseIds;
+  const backupDirectory = createDirectoryHandle();
+  runtime.backupDirectoryHandle = backupDirectory;
+  handle.getFile = async () => { throw new DOMException('Datei ist nicht erreichbar.', 'NotFoundError'); };
+
+  await runtime.runGradeCourseMutation(courseId, () => {
+    const students = store.listGradeStudents(courseId);
+    students[0] = { ...students[0], rufname: 'Kurzname' };
+    return store.replaceGradeStudentsForCourse(courseId, students);
+  });
+  await assert.rejects(runtime.lastQueuedSyncSave, { name: 'NotFoundError' });
+  assert.equal(runtime.syncState.fileUnavailable, true);
+  assert.equal(runtime.createWorkspaceSnapshot().unsaved.gradesDirty, true);
+  assert.match(runtime.createWorkspaceSnapshot().persistence.statusText, /derzeit nicht erreichbar/);
+
+  const other = await seedDatabase({ courseNames: ['Testkurs'] });
+  await assert.rejects(runtime.acceptWorkspaceSyncFileHandle(other.handle), { code: 'PERSISTENCE_CONFLICT' });
+  assert.equal(runtime.fileHandle, handle);
+  assert.equal(runtime.createWorkspaceSnapshot().unsaved.gradesDirty, true);
+  assert.deepEqual(other.handle.read(), other.bytes);
+
+  const replacement = createFileHandle(handle.name);
+  replacement.setBytes(bytes);
+  assert.equal(await runtime.acceptWorkspaceSyncFileHandle(replacement), true);
+  assert.equal(runtime.fileHandle, replacement);
+  assert.equal(runtime.storedFileHandle, replacement);
+  assert.equal(runtime.backupDirectoryHandle, backupDirectory);
+  assert.equal(runtime.syncState.fileUnavailable, false);
+  assert.equal(runtime.createWorkspaceSnapshot().unsaved.gradesDirty, false);
+  const reopened = createRuntime().runtime;
+  await reopened.loadBytes(replacement.read(), 'file');
+  const course = await reopened.getGradeCourseStateSnapshot(courseId);
+  assert.ok(course.gradeStudents.some((student) => student.rufname === 'Kurzname'));
+});
+
+test('reselection confirms a completed write that could not be read back without writing again', async () => {
+  const { handle, runtime, store } = await seedDatabase();
+  const getFile = handle.getFile;
+  const createWritable = handle.createWritable;
+  let unreadable = false;
+  handle.getFile = async () => {
+    if (unreadable) throw new DOMException('Datei ist nicht erreichbar.', 'NotFoundError');
+    return getFile();
+  };
+  handle.createWritable = async () => {
+    const stream = await createWritable();
+    return {
+      ...stream,
+      async close() {
+        await stream.close();
+        unreadable = true;
+      },
+    };
+  };
+
+  store.setSetting('showGradeStudentPortraits', true);
+  await assert.rejects(runtime.lastQueuedSyncSave, { name: 'NotFoundError' });
+  assert.equal(runtime.createWorkspaceSnapshot().unsaved.dirty, true);
+  const replacement = createFileHandle(handle.name);
+  replacement.setBytes(handle.read());
+  const written = replacement.read();
+  replacement.createWritable = () => assert.fail('A confirmed write must not run again');
+
+  assert.equal(await runtime.acceptWorkspaceSyncFileHandle(replacement), true);
+  assert.deepEqual(replacement.read(), written);
+  assert.equal(runtime.syncState.fileUnavailable, false);
+  assert.equal(runtime.createWorkspaceSnapshot().unsaved.dirty, false);
+});
+
 test('a permission response for a stored database cannot replace a newly selected database', async () => {
   const { handle: storedHandle } = await seedDatabase({ name: 'stored.json' });
   const { handle: selectedHandle } = await seedDatabase({ name: 'selected.json' });
