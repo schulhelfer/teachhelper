@@ -25,6 +25,7 @@ test('Raumzuordnungen am Sitzplan gelten für den jeweiligen Block in der Notene
 
     await operations.setGradeVaultEncryptionEnabledFromSettings(false);
     const [standard, alternate] = await operations.runGradeCourseMutation(courseId, () => {
+      data.saveGradeStructure(courseId, [{ name: 'Testleistungen', weight: 100, subcategories: [] }]);
       const [first, second] = data.replaceGradeStudentsForCourse(courseId, [
         { firstName: 'Lernperson A' }, { firstName: 'Lernperson B' },
       ]);

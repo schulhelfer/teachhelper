@@ -1441,7 +1441,7 @@ function createDefaultGradeStructureDraft() {
       name: "Schriftlich",
       weight: 50,
       weights: { h1: 50, h2: 50 },
-      subcategories: [{ id: 0, name: "Arbeiten", weight: 100, weights: { h1: 100, h2: 100 } }],
+      subcategories: [],
     },
     {
       id: 0,

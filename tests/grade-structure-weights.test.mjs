@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadGradesInternals } from './helpers/grades-module.mjs';
+import { createWorkspaceModuleLoader } from './helpers/workspace-modules.mjs';
 
 const {
   normalizeGradeStructureWeight,
@@ -17,6 +18,7 @@ const {
   'createDefaultGradeStructureDraft',
   'normalizeGradeHalfYear',
 ]);
+const { WorkspaceStore } = await import(await createWorkspaceModuleLoader()('store.js'));
 
 test('Gewichte werden als nichtnegative Zahlen übernommen', () => {
   assert.equal(normalizeGradeStructureWeight(50, 1), 50);
@@ -100,23 +102,67 @@ test('das Aufbauen einer Halbjahresstruktur verändert die Vorlage nicht', () =>
   assert.equal(JSON.stringify(categories), snapshot, 'die Eingabe muss unangetastet bleiben');
 });
 
-test('die Standardstruktur gewichtet schriftlich und mündlich gleich', () => {
+test('die Standardstruktur gewichtet schriftlich und mündlich in beiden Halbjahren gleich', () => {
   const draft = createDefaultGradeStructureDraft();
-  const total = draft.reduce((sum, category) => sum + category.weight, 0);
-  assert.equal(total, 100, 'die Hauptkategorien müssen zusammen 100 % ergeben');
-  for (const category of draft) {
-    const subtotal = category.subcategories.reduce((sum, item) => sum + item.weight, 0);
-    assert.equal(subtotal, 100, `die Unterkategorien von ${category.name} müssen 100 % ergeben`);
+  for (const period of ['h1', 'h2']) {
+    const categories = buildGradeStructureForPeriod(draft, period);
+    assert.deepEqual(categories.map(({ name, weight }) => [name, weight]), [
+      ['Schriftlich', 50], ['Mündlich', 50],
+    ]);
+    assert.deepEqual(categories[0].subcategories, []);
+    assert.deepEqual(categories[1].subcategories.map(({ name, weight }) => [name, weight]), [
+      ['Beteiligung', 80], ['Kurze Lernkontrolle', 20],
+    ]);
   }
 });
 
-test('die Standardstruktur gilt in beiden Halbjahren gleich', () => {
-  const draft = createDefaultGradeStructureDraft();
-  const first = buildGradeStructureForPeriod(draft, 'h1');
-  const second = buildGradeStructureForPeriod(draft, 'h2');
-  assert.deepEqual(
-    first.map((category) => category.weight),
-    second.map((category) => category.weight),
+test('schriftliche Einzelleistungen der Standardstruktur zählen direkt zur Kategorienote', () => {
+  const store = new WorkspaceStore();
+  const courseId = store.createCourse(store.getActiveSchoolYear().id, 'Testkurs');
+  const [student] = store.replaceGradeStudentsForCourse(courseId, [{ firstName: 'Testperson' }]);
+  const { periodCategories } = store.getDefaultGradeStructure();
+  assert.deepEqual(store.normalizePublicState({}).settings.defaultGradeStructure.periodCategories, periodCategories);
+  const structure = store.saveGradeStructure(courseId, periodCategories);
+
+  for (const halfYear of ['h1', 'h2']) {
+    const written = structure.periodCategories[halfYear].find(({ name }) => name === 'Schriftlich');
+    assert.deepEqual(written.subcategories, []);
+    const assessmentId = store.createGradeAssessment(courseId, {
+      title: 'Testleistung', mode: 'grade', halfYear, categoryId: written.id,
+    });
+    store.setGradeEntry(student.id, assessmentId, 9);
+    assert.equal(store.getGradeAssessment(assessmentId).subcategoryId, null);
+    assert.equal(store.calculateGradeForStudentInCategoryPeriod(student.id, courseId, written.id, halfYear), 9);
+  }
+});
+
+test('eine gespeicherte Vorlage und bestehende schriftliche Leistungen behalten ihre Unterkategorie', () => {
+  const store = new WorkspaceStore();
+  const courseId = store.createCourse(store.getActiveSchoolYear().id, 'Testkurs');
+  const [student] = store.replaceGradeStudentsForCourse(courseId, [{ firstName: 'Testperson' }]);
+  const { periodCategories } = store.getDefaultGradeStructure();
+  for (const categories of Object.values(periodCategories)) {
+    const written = categories.find(({ name }) => name === 'Schriftlich');
+    written.subcategories = [{ id: 0, name: 'Arbeiten', weight: 100 }];
+  }
+  const savedTemplate = store.setDefaultGradeStructure({ periodCategories });
+  const structure = store.saveGradeStructure(courseId, periodCategories);
+  const written = structure.periodCategories.h1.find(({ name }) => name === 'Schriftlich');
+  const subcategoryId = written.subcategories[0].id;
+  const assessmentId = store.createGradeAssessment(courseId, {
+    title: 'Testleistung', mode: 'grade', halfYear: 'h1', categoryId: written.id, subcategoryId,
+  });
+  store.setGradeEntry(student.id, assessmentId, 9);
+
+  const reopened = new WorkspaceStore();
+  reopened.importDatabaseState(store.exportPublicStateSnapshot(), store.exportGradeVaultStateSnapshot());
+
+  assert.deepEqual(reopened.getDefaultGradeStructure(), savedTemplate);
+  assert.deepEqual(reopened.getGradeStructure(courseId), structure);
+  assert.equal(reopened.getGradeAssessment(assessmentId).subcategoryId, subcategoryId);
+  assert.equal(
+    reopened.calculateGradeForStudentInCategoryPeriod(student.id, courseId, written.id, 'h1'),
+    9,
   );
 });
 

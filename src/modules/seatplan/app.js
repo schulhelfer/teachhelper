@@ -2682,9 +2682,13 @@ import {
               displaySystem: normalizeCourseGradeDisplaySystem(state.courseGradeConfig?.displaySystem)
             };
             const category = categories.find(item => Number(item.id) === Number(values.categoryId)) || null;
-            const subcategory = (category?.subcategories || []).find(item => Number(item.id) === Number(values.subcategoryId)) || null;
-            if (!values.title || !category || !subcategory) {
-              showMessage('Bitte Titel, Kategorie und Unterkategorie auswählen.', 'warn');
+            const subcategories = category?.subcategories || [];
+            const subcategoryId = Number(values.subcategoryId || 0);
+            const subcategoryValid = subcategories.length
+              ? subcategories.some(item => Number(item.id) === subcategoryId)
+              : subcategoryId === 0;
+            if (!values.title || !category || !subcategoryValid) {
+              showMessage('Bitte Titel und Kategorie sowie ggf. eine Unterkategorie auswählen.', 'warn');
               return false;
             }
             const entryMode = normalizeCourseGradeEntryMode(

@@ -2770,7 +2770,7 @@ function createDefaultGradeStructureDraft() {
       name: "Schriftlich",
       weight: 50,
       weights: { h1: 50, h2: 50 },
-      subcategories: [{ id: 0, name: "Arbeiten", weight: 100, weights: { h1: 100, h2: 100 } }],
+      subcategories: [],
     },
     {
       id: 0,
@@ -33753,7 +33753,7 @@ class GradesApp {
           courseId,
           requestContextToken,
           ok: false,
-          message: "Notenstruktur unvollständig. Bitte zuerst im Kurs mindestens eine Kategorie mit Unterkategorie anlegen."
+          message: "Notenstruktur unvollständig. Bitte zuerst im Kurs mindestens eine Kategorie anlegen."
         });
         return false;
       }
