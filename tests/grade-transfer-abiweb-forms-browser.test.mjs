@@ -67,35 +67,33 @@ test('the bookmarklet detects grade cells on both AbiWeb forms and keeps Schulma
   assert.deepEqual(transfer.selectedValues, [{ fieldIndex: 1, value: '12' }, { fieldIndex: 2, value: '07' }]);
 });
 
-test('the AbiWeb adapter asks for the grade column when rows contain several clickable cells', { timeout: 60000 }, async (t) => {
+test('the AbiWeb adapter fills the chosen column and lists only selected learners on the Klausuren form', { timeout: 60000 }, async (t) => {
   const evaluate = await openDomBrowser(t);
   const result = await evaluate(async () => {
     const { GradesApp } = await import('/src/modules/grades/app.js?dom-test');
     const adapter = (0, eval)(`(${Object.create(GradesApp.prototype).buildPopupTableTransferAdapterCode()})`);
     const heads = ['Klausur', 'Nachtermin', 'Bemerkung'];
-    const rowCount = 6;
 
-    const buildForm = ({ clickableColumns = [0, 1, 2], missingCell = null } = {}) => {
+    const buildForm = ({ component = 'klausuren', rowCount = 3, clickableColumns = [0, 1, 2], missingCell = null } = {}) => {
       const rows = Array.from({ length: rowCount }, (_, row) => `
         <tr><td>Lernende ${row + 1}</td>${heads.map((_, column) => {
           const clickable = clickableColumns.includes(column) && !(missingCell && missingCell.row === row && missingCell.column === column);
           return `<td class="text-center${clickable ? ' cursor-pointer' : ''}"><span class="badge"></span></td>`;
         }).join('')}</tr>`).join('');
-      document.body.innerHTML = `
-        <app-root><app-klausuren><div>
-          <div><span>Kopf</span></div>
-          <div><table>
-            <thead><tr><th>Name</th>${heads.map((head) => `<th>${head}</th>`).join('')}</tr></thead>
-            <tbody>${rows}</tbody>
-          </table></div>
-        </div></app-klausuren></app-root>`;
+      const table = `<table>
+        <thead><tr><th>Name</th>${heads.map((head) => `<th>${head}</th>`).join('')}</tr></thead>
+        <tbody>${rows}</tbody>
+      </table>`;
+      document.body.innerHTML = component === 'klausuren'
+        ? `<app-root><app-klausuren><div><div><span>Kopf</span></div><div>${table}</div></div></app-klausuren></app-root>`
+        : `<app-root><app-course-detail><div><div><div><span>Kopf</span></div><div>${table}</div></div></div></app-course-detail></app-root>`;
       const root = document.querySelector('app-root');
       document.querySelectorAll('td.cursor-pointer').forEach((cell) => {
         cell.addEventListener('click', () => {
           const popup = document.createElement('div');
           popup.className = 'points-selector-popup';
-          const table = document.createElement('table');
-          const line = table.createTBody().insertRow();
+          const options = document.createElement('table');
+          const line = options.createTBody().insertRow();
           for (let points = 15; points >= 0; points -= 1) {
             const option = line.insertCell();
             option.className = 'text-center cursor-pointer';
@@ -105,16 +103,16 @@ test('the AbiWeb adapter asks for the grade column when rows contain several cli
               popup.remove();
             });
           }
-          popup.append(table);
+          popup.append(options);
           root.append(popup);
         });
       });
     };
 
-    const grid = () => [...document.querySelectorAll('app-klausuren tbody tr')]
+    const grid = () => [...document.querySelector('table').tBodies[0].rows]
       .map((row) => [...row.querySelectorAll('.badge')].map((badge) => badge.textContent.trim()));
 
-    const run = async ({ answer, clipboard, form }) => {
+    const run = async ({ answer = '1', clipboard, form }) => {
       buildForm(form);
       const prompts = [];
       const confirms = [];
@@ -146,34 +144,39 @@ test('the AbiWeb adapter asks for the grade column when rows contain several cli
       return { prompts, confirms, clipboardReads, error, grid: grid() };
     };
 
-    const gapped = '12;~;~;~;~;07';
+    const gapped = '12;~;~;09;~;07';
     return {
       firstColumn: await run({ answer: '1', clipboard: gapped }),
       secondColumn: await run({ answer: ' 2 ', clipboard: gapped }),
+      moreRows: await run({ answer: '1', clipboard: gapped, form: { rowCount: 4 } }),
       cancelled: await run({ answer: null, clipboard: gapped }),
       invalid: await run({ answer: '9', clipboard: gapped }),
-      missingCell: await run({ answer: '1', clipboard: '12;~;~;09;~;07', form: { missingCell: { row: 3, column: 0 } } }),
-      singleColumn: await run({ answer: '2', clipboard: gapped, form: { clickableColumns: [0] } }),
+      missingCell: await run({ answer: '1', clipboard: gapped, form: { missingCell: { row: 1, column: 0 } } }),
+      courseDetail: await run({
+        clipboard: gapped,
+        form: { component: 'course-detail', rowCount: 6, clickableColumns: [0] },
+      }),
     };
   });
 
-  const empty = Array.from({ length: 6 }, () => ['', '', '']);
-  const expectGrid = (column) => empty.map((row, index) => row.map((_, cell) => {
-    if (cell !== column) return '';
-    return index === 0 ? '12' : index === 5 ? '07' : '';
-  }));
+  const column = (rowCount, index, values) => Array.from({ length: rowCount }, (_, row) => (
+    ['', '', ''].map((_, cell) => (cell === index ? values[row] ?? '' : ''))
+  ));
+  const empty = column(3, -1, []);
 
   const { firstColumn } = result;
   assert.equal(firstColumn.error, null);
   assert.equal(firstColumn.prompts.length, 1);
   assert.equal(firstColumn.prompts[0].defaultValue, '1');
   assert.match(firstColumn.prompts[0].message, /1: Spalte 2 \(Klausur\)\n2: Spalte 3 \(Nachtermin\)\n3: Spalte 4 \(Bemerkung\)$/);
-  assert.match(firstColumn.confirms[0], /^2 Punktwerte nach AbiWeb übertragen\?/);
-  assert.match(firstColumn.confirms[0], /4 Felder bleiben unverändert/);
-  assert.deepEqual(firstColumn.grid, expectGrid(0));
+  assert.match(firstColumn.confirms[0], /^3 Punktwerte nach AbiWeb übertragen\?/);
+  assert.doesNotMatch(firstColumn.confirms[0], /unverändert/);
+  assert.deepEqual(firstColumn.grid, column(3, 0, ['12', '09', '07']));
 
   assert.equal(result.secondColumn.error, null);
-  assert.deepEqual(result.secondColumn.grid, expectGrid(1));
+  assert.deepEqual(result.secondColumn.grid, column(3, 1, ['12', '09', '07']));
+
+  assert.match(result.moreRows.confirms[0], /TeachHelper enthält 3 Werte, AbiWeb zeigt 4 Notenfelder\. Nur 3 Punktwerte werden übertragen/);
 
   assert.equal(result.cancelled.error, null);
   assert.equal(result.cancelled.clipboardReads, 0);
@@ -184,11 +187,14 @@ test('the AbiWeb adapter asks for the grade column when rows contain several cli
   assert.equal(result.invalid.clipboardReads, 0);
   assert.deepEqual(result.invalid.grid, empty);
 
-  assert.match(result.missingCell.error, /Zeile 4 hat in Spalte 2 kein Notenfeld\. Abgebrochen, es wurde nichts geändert\./);
+  assert.match(result.missingCell.error, /Zeile 2 hat in Spalte 2 kein Notenfeld\. Abgebrochen, es wurde nichts geändert\./);
   assert.deepEqual(result.missingCell.confirms, []);
   assert.deepEqual(result.missingCell.grid, empty);
 
-  assert.equal(result.singleColumn.error, null);
-  assert.deepEqual(result.singleColumn.prompts, []);
-  assert.deepEqual(result.singleColumn.grid, expectGrid(0));
+  const { courseDetail } = result;
+  assert.equal(courseDetail.error, null);
+  assert.deepEqual(courseDetail.prompts, []);
+  assert.match(courseDetail.confirms[0], /^3 Punktwerte nach AbiWeb übertragen\?/);
+  assert.match(courseDetail.confirms[0], /3 Felder bleiben unverändert/);
+  assert.deepEqual(courseDetail.grid, column(6, 0, ['12', '', '', '09', '', '07']));
 });
