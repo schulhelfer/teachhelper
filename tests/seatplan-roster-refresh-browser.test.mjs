@@ -220,15 +220,16 @@ test('saving the grades roster updates the linked seatplan without replacing its
     };
   });
   assert.deepEqual(result.currentActions, [
-    ['🗑️', 'Sitzplan löschen', 'Sitzplan löschen', false],
     ['👁️', 'Sitzplan anzeigen', 'Sitzplan anzeigen', true],
+    ['⭐', 'Standardzuordnung aufheben', 'Standardzuordnung aufheben', false],
     ['⚙️', 'Raum und Stunden zuordnen', 'Raum und Stunden zuordnen', false],
+    ['🗑️', 'Sitzplan löschen', 'Sitzplan löschen', false],
   ]);
   assert.deepEqual(result.alternateActions, [
-    ['🗑️', 'Sitzplan löschen', 'Sitzplan löschen', false],
     ['👁️', 'Sitzplan anzeigen', 'Sitzplan anzeigen', false],
-    ['⭐', 'Als geltend festlegen', 'Als geltend festlegen', false],
+    ['⭐', 'Als Standard festlegen', 'Als Standard festlegen', false],
     ['⚙️', 'Raum und Stunden zuordnen', 'Raum und Stunden zuordnen', false],
+    ['🗑️', 'Sitzplan löschen', 'Sitzplan löschen', false],
   ]);
   assert.equal(result.hiddenName, 'Lernperson A');
   assert.deepEqual(result.working, { previousSeat: '', removedSeat: '', addedSeat: true, teacherSeat: 'Lehrkraft' });

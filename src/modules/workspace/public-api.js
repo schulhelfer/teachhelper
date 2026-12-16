@@ -112,6 +112,7 @@ const GRADES_DATA_METHODS = Object.freeze([
   'saveGradeSeatPlan',
   'createGradeSeatPlan',
   'setCurrentGradeSeatPlan',
+  'unsetCurrentGradeSeatPlan',
   'deleteGradeSeatPlan',
   'updateGradeSeatPlanSettings',
   'saveGradeStructure',

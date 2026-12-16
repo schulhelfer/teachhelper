@@ -2888,6 +2888,15 @@ export class WorkspaceStore {
     return cloneJsonValue(selected, null);
   }
 
+  unsetCurrentGradeSeatPlan(courseId, planId) {
+    const id = Number(courseId);
+    const current = this.gradeVaultState.gradeSeatPlans.find((item) => Number(item.courseId) === id && item.isCurrent);
+    if (!current || current.id !== planId) return null;
+    current.isCurrent = false;
+    this._saveGradeVault();
+    return cloneJsonValue(current, null);
+  }
+
   updateGradeSeatPlanSettings(courseId, planId, { room, slotIds } = {}) {
     const id = Number(courseId);
     const rows = this.gradeVaultState.gradeSeatPlans.filter(item => Number(item.courseId) === id);
@@ -5095,7 +5104,7 @@ WorkspaceStore.prototype.normalizeGradeVaultState = function (rawVaultState = nu
         slotIds: normalizeGradeSeatPlanSlotIds(item.slotIds),
         createdAt: String(item.createdAt || item.updatedAt || ""),
         updatedAt: String(item.updatedAt || ""),
-        isCurrent: item.isCurrent === true
+        isCurrent: typeof item.isCurrent === "boolean" ? item.isCurrent : undefined
       };
     }) : [],
     gradePickerConfigs: Array.isArray(source.gradePickerConfigs) ? source.gradePickerConfigs.map((raw) => {
@@ -5167,8 +5176,10 @@ WorkspaceStore.prototype.normalizeGradeVaultState = function (rawVaultState = nu
     seatPlansByCourse.set(item.courseId, rows);
   });
   seatPlansByCourse.forEach((rows) => {
-    const current = rows.find((item) => item.isCurrent)
-      || rows.slice().sort((left, right) => String(right.createdAt).localeCompare(String(left.createdAt)))[0];
+    let current = rows.find((item) => item.isCurrent);
+    if (!current && rows.some((item) => item.isCurrent === undefined)) {
+      current = rows.slice().sort((left, right) => String(right.createdAt).localeCompare(String(left.createdAt)))[0];
+    }
     rows.forEach((item) => { item.isCurrent = item === current; });
     const assigned = new Set();
     rows.slice().sort((left, right) => right.updatedAt.localeCompare(left.updatedAt)).forEach(item => {

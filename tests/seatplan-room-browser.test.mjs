@@ -76,6 +76,19 @@ test('Raumzuordnungen am Sitzplan gelten für den jeweiligen Block in der Notene
     await operations.withTemporaryGradeCourse(courseId, () => grades.dispatchCourseSeatplanOpen(courseId));
     await waitFor('Kurs-Sitzplan konnte nicht zum Bearbeiten geöffnet werden', () =>
       settingsButton(standardRow)?.disabled === false && teacherSeat() === '1-1');
+    const styles = (element, pseudo) => seatplan.defaultView.getComputedStyle(element, pseudo);
+    const section = seatplan.querySelector('#course-seatplans');
+    const currentRow = seatplan.querySelector(standardRow);
+    const trash = currentRow.querySelector('button[aria-label="Sitzplan löschen"]');
+    const unsetButton = () => seatplan.querySelector('button[aria-label="Standardzuordnung aufheben"]');
+    const listStyle = {
+      outerBorder: styles(section).borderTopWidth,
+      outerPadding: styles(section).paddingInlineStart,
+      sameRowBorder: styles(currentRow).borderTopColor === styles(seatplan.querySelector(alternateRow)).borderTopColor,
+      trashAtRight: Math.abs(trash.getBoundingClientRect().right - trash.parentElement.getBoundingClientRect().right) < 1,
+      trashIsDanger: styles(trash).backgroundColor === styles(seatplan.querySelector('#course-roster-reset-dialog-confirm')).backgroundColor,
+      standardHasSlash: styles(unsetButton(), '::after').transform !== 'none',
+    };
     settingsButton(standardRow).click();
     const morningLabel = slotInput(morning).closest('label').textContent;
     const evenWeekLabel = slotInput(evenWeek).closest('label').textContent;
@@ -132,10 +145,27 @@ test('Raumzuordnungen am Sitzplan gelten für den jeweiligen Block in der Notene
     occurrenceToggle().click();
     const occurrenceChecked = occurrenceToggle().getAttribute('aria-pressed');
 
+    unsetButton().click();
+    await waitFor('Standardzuordnung wurde nicht aufgehoben', () => !seatplan.querySelector(standardRow));
+    const afterUnset = {
+      teacherSeat: teacherSeat(),
+      occurrenceChecked: occurrenceToggle()?.getAttribute('aria-pressed'),
+      room: roomBadge.textContent,
+    };
+    await expectLesson(morningLesson, 'A12', '1-1');
+    await operations.withTemporaryGradeCourse(courseId, () => grades.dispatchCourseSeatplanOpen(courseId));
+    await waitFor('Leerer Sitzplan wurde nicht geladen', () =>
+      roomBadge.hidden && !seatplan.querySelector('.course-seatplan-item.is-selected') && !teacherSeat());
+    const newStandardRow = [...seatplan.querySelectorAll('.course-seatplan-item')].find(row => row.textContent.includes('Raum B07'));
+    newStandardRow.querySelector('button[aria-label="Als Standard festlegen"]').click();
+    await waitFor('Neuer Standard wurde nicht gesetzt', () => seatplan.querySelector(standardRow)?.textContent.includes('Raum B07'));
+    await operations.withTemporaryGradeCourse(courseId, () => grades.dispatchCourseSeatplanOpen(courseId));
+    await waitFor('Neuer Standard wurde nicht geladen', () => teacherSeat() === '1-3');
+
     bridge.dispose();
     return {
       morning, later, morningLabel, evenWeekLabel, roomMaxLength, previousAssignment, persisted,
-      modeSwitchRequiresDecision, gradeAfterCancel, occurrenceChecked,
+      modeSwitchRequiresDecision, gradeAfterCancel, occurrenceChecked, listStyle, afterUnset,
     };
   });
   assert.match(result.morningLabel, /Mo\. 1\.–2\. Stunde · ungerade Wochen/);
@@ -146,4 +176,13 @@ test('Raumzuordnungen am Sitzplan gelten für den jeweiligen Block in der Notene
   assert.equal(result.modeSwitchRequiresDecision, true);
   assert.equal(result.gradeAfterCancel, '12');
   assert.equal(result.occurrenceChecked, 'true');
+  assert.deepEqual(result.listStyle, {
+    outerBorder: '0px',
+    outerPadding: '0px',
+    sameRowBorder: true,
+    trashAtRight: true,
+    trashIsDanger: true,
+    standardHasSlash: true,
+  });
+  assert.deepEqual(result.afterUnset, { teacherSeat: '1-1', occurrenceChecked: 'true', room: 'Raum A12' });
 });

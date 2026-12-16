@@ -2,6 +2,56 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { openDomBrowser } from './helpers/dom-browser.mjs';
 
+test('der NTA-Dialog öffnet ohne fokussierte Namenssuche und nutzt die Kachelbreite', { timeout: 60000 }, async (t) => {
+  const evaluate = await openDomBrowser(t, { viewport: { width: 390, height: 750 } });
+  const result = await evaluate(async () => {
+    const { GradesApp } = await import('/src/modules/grades/app.js?dom-test');
+    const markup = await (await fetch('/src/modules/grades/app.html')).text();
+    const page = new DOMParser().parseFromString(markup, 'text/html');
+    const dialog = page.querySelector('#grade-accommodation-dialog');
+    const stylesheet = document.createElement('link');
+    stylesheet.rel = 'stylesheet';
+    stylesheet.href = '/src/modules/grades/app.css';
+    await new Promise((resolve, reject) => {
+      stylesheet.onload = resolve;
+      stylesheet.onerror = reject;
+      document.head.append(stylesheet);
+    });
+    document.body.append(dialog);
+
+    const list = dialog.querySelector('#grade-accommodation-list');
+    const app = Object.create(GradesApp.prototype);
+    app.refs = { gradeAccommodationDialog: dialog, gradeAccommodationList: list };
+    app.workspaceClient = { operations: {} };
+    app.store = { listGradeAccommodations: () => [] };
+    list.addEventListener('focusin', (event) => app.handleGradeAccommodationDialogFocusIn(event));
+    app.openGradeAccommodationDialog({
+      course: { id: 7, name: 'Kurs' },
+      students: [{ id: 1, firstName: 'Anna', lastName: 'Müller' }],
+    });
+    await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+
+    const input = list.querySelector('[role="combobox"]');
+    const options = list.querySelector('[role="listbox"]');
+    const initialFocus = document.activeElement.id;
+    const initiallyHidden = options.hidden;
+    input.focus();
+    const text = list.querySelector('textarea').getBoundingClientRect();
+    const spansCard = (element) => {
+      const { left, right } = element.getBoundingClientRect();
+      return Math.abs(left - text.left) < 1 && Math.abs(right - text.right) < 1;
+    };
+    return { initialFocus, initiallyHidden, inputSpansCard: spansCard(input), optionsSpanCard: spansCard(options) };
+  });
+
+  assert.deepEqual(result, {
+    initialFocus: 'grade-accommodation-dialog-title',
+    initiallyHidden: true,
+    inputSpansCard: true,
+    optionsSpanCard: true,
+  });
+});
+
 test('die NTA-Namenssuche filtert, wählt aus und sperrt vergebene Namen', { timeout: 60000 }, async (t) => {
   const evaluate = await openDomBrowser(t);
   const result = await evaluate(async () => {

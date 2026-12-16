@@ -18144,11 +18144,6 @@ class GradesApp {
     }
     this.renderGradeAccommodationDialog();
     this.openDialog(this.refs.gradeAccommodationDialog);
-    requestAnimationFrame(() => {
-      this.refs.gradeAccommodationList
-        ?.querySelector("input, textarea, button")
-        ?.focus({ preventScroll: true });
-    });
   }
 
   handleGradeAccommodationOpenRequest(event = null) {
@@ -18233,8 +18228,6 @@ class GradesApp {
       card.dataset.accommodationUid = row.uid;
       const head = document.createElement("div");
       head.className = "grade-accommodation-card-head";
-      const studentField = document.createElement("div");
-      studentField.className = "grade-accommodation-student-field";
       const inputId = `grade-accommodation-name-${row.uid}`;
       const listId = `grade-accommodation-options-${row.uid}`;
       const fieldLabel = document.createElement("label");
@@ -18260,7 +18253,6 @@ class GradesApp {
       options.setAttribute("role", "listbox");
       options.hidden = true;
       combobox.append(input, options);
-      studentField.append(fieldLabel, combobox);
       const deleteButton = document.createElement("button");
       deleteButton.type = "button";
       deleteButton.className = "ghost danger-action dialog-icon-button grade-accommodation-delete";
@@ -18268,7 +18260,7 @@ class GradesApp {
       deleteButton.setAttribute("aria-label", "Kachel löschen");
       deleteButton.title = "Kachel löschen";
       deleteButton.textContent = "🗑️";
-      head.append(studentField, deleteButton);
+      head.append(fieldLabel, deleteButton, combobox);
       const textField = document.createElement("label");
       textField.className = "grade-accommodation-text-field";
       const textLabel = document.createElement("span");
@@ -32813,8 +32805,7 @@ class GradesApp {
           const students = this.buildCourseSeatplanStudents(course.id, courseState.gradeStudents);
           const contextState = this.buildCourseSeatplanContextState(course.id, "", students);
           const seatPlans = Array.isArray(courseState.gradeSeatPlans) ? courseState.gradeSeatPlans : [];
-          const seatPlan = (seatPlans.find((item) => Number(item?.courseId) === Number(course.id) && item.isCurrent)
-            || seatPlans.find((item) => Number(item?.courseId) === Number(course.id)))?.plan || null;
+          const seatPlan = seatPlans.find((item) => Number(item?.courseId) === Number(course.id) && item.isCurrent)?.plan || null;
           const pickerConfig = Array.isArray(courseState.gradePickerConfigs)
             ? courseState.gradePickerConfigs.find((item) => Number(item?.courseId) === Number(course.id))?.config || null
             : null;
@@ -32920,8 +32911,7 @@ class GradesApp {
         students: (Array.isArray(gradeState.gradeStudents) ? gradeState.gradeStudents : [])
           .filter((student) => Number(student?.courseId || 0) === id),
         plan: Array.isArray(gradeState.gradeSeatPlans)
-          ? (gradeState.gradeSeatPlans.find((item) => Number(item?.courseId) === id && item.isCurrent)
-            || gradeState.gradeSeatPlans.find((item) => Number(item?.courseId) === id))?.plan || null
+          ? gradeState.gradeSeatPlans.find((item) => Number(item?.courseId) === id && item.isCurrent)?.plan || null
           : null
       };
     }
@@ -32956,7 +32946,7 @@ class GradesApp {
         requestId,
         ...responseContext,
         ok: false,
-        message: `„${sourceName}“ hat noch keinen gespeicherten Sitzplan.`
+        message: `„${sourceName}“ hat keinen Standardsitzplan.`
       });
       return;
     }
@@ -34088,7 +34078,7 @@ class GradesApp {
     const settings = detail?.settings;
     if (
       !requestId || !courseId || !contextToken || !rosterToken
-      || !["activate", "delete", "create", "settings"].includes(action)
+      || !["activate", "deactivate", "delete", "create", "settings"].includes(action)
       || (action === "create" ? !plan : !planId)
       || (action === "settings" && (!isRecord(settings) || typeof settings.room !== "string" || !Array.isArray(settings.slotIds)))
     ) {
@@ -34133,6 +34123,7 @@ class GradesApp {
         }
         const result = {
           activate: () => this.store.setCurrentGradeSeatPlan(courseId, planId),
+          deactivate: () => this.store.unsetCurrentGradeSeatPlan(courseId, planId),
           delete: () => this.store.deleteGradeSeatPlan(courseId, planId),
           create: () => this.store.createGradeSeatPlan(courseId, plan),
           settings: () => this.store.updateGradeSeatPlanSettings(courseId, planId, settings),
@@ -34154,6 +34145,7 @@ class GradesApp {
         updatedAt: saved.row?.updatedAt || new Date().toISOString(),
         message: {
           activate: "Sitzplan ist jetzt der Standard.",
+          deactivate: "Standardzuordnung aufgehoben.",
           delete: "Sitzplan gelöscht.",
           create: "Sitzplan im Notenmodul gespeichert.",
           settings: "Raum und Stundenplan-Zuordnungen gespeichert."

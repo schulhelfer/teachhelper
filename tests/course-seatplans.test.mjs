@@ -94,3 +94,28 @@ test('deleting the current plan selects the most recently saved remaining plan',
   assert.equal(store.listGradeSeatPlans(7).find((plan) => plan.isCurrent)?.id, third.id);
   assert.equal(store.listGradeSeatPlans(7).some((plan) => plan.id === second.id), true);
 });
+
+test('removing the standard survives reloading and preserves timetable assignments', () => {
+  const store = createStore();
+  const courseId = store.createCourse(store.getActiveSchoolYear().id, 'Testkurs');
+  const monday = store.createSlot(courseId, 1, 1, 1);
+  const standard = store.createGradeSeatPlan(courseId, { activeSeats: ['1-1'] });
+  const alternate = store.createGradeSeatPlan(courseId, { activeSeats: ['1-2'] });
+  store.updateGradeSeatPlanSettings(courseId, standard.id, { room: 'A12', slotIds: [monday] });
+
+  assert.equal(store.unsetCurrentGradeSeatPlan(courseId, alternate.id), null);
+  assert.equal(store.getGradeSeatPlan(courseId).activeSeats[0], '1-1');
+  assert.equal(store.unsetCurrentGradeSeatPlan(courseId, standard.id).isCurrent, false);
+  store.replaceGradeVaultState(store.exportGradeVaultStateSnapshot());
+
+  const plans = store.listGradeSeatPlans(courseId);
+  assert.equal(plans.length, 2);
+  assert.ok(plans.every(plan => plan.isCurrent === false));
+  assert.equal(store.getGradeSeatPlan(courseId), null);
+  assert.equal(resolveCourseSeatPlan(plans), null);
+  assert.equal(resolveCourseSeatPlan(plans, monday).room, 'A12');
+
+  store.setCurrentGradeSeatPlan(courseId, alternate.id);
+  assert.equal(store.unsetCurrentGradeSeatPlan(courseId, standard.id), null);
+  assert.equal(store.getGradeSeatPlan(courseId).activeSeats[0], '1-2');
+});

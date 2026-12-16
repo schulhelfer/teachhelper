@@ -1087,10 +1087,11 @@ import {
               label.textContent = `${roomLabel}${dateLabel}${plan.isCurrent ? ' · Standard' : ''}${plan.id === state.selectedCourseSeatPlanId ? ' · Angezeigt' : ''}`;
               const actions = document.createElement('div');
               actions.className = 'course-seatplan-item-actions';
-              const appendAction = (emoji, name, onClick, disabled = false) => {
+              const appendAction = (emoji, name, onClick, { disabled = false, classes = [] } = {}) => {
                 const button = document.createElement('button');
                 button.type = 'button';
                 button.className = 'app-action-icon';
+                button.classList.add(...classes);
                 button.textContent = emoji;
                 button.setAttribute('aria-label', name);
                 button.title = name;
@@ -1098,19 +1099,21 @@ import {
                 button.addEventListener('click', onClick);
                 actions.append(button);
               };
-              appendAction('🗑️', 'Sitzplan löschen', () => {
-                void confirmAndRequestCourseSeatplanAction('delete', plan.id, dateLabel);
-              });
               appendAction('👁️', 'Sitzplan anzeigen', () => {
                 void selectSavedCourseSeatPlan(plan.id);
-              }, plan.id === state.selectedCourseSeatPlanId);
-              if (!plan.isCurrent) {
-                appendAction('⭐', 'Als geltend festlegen', () => {
+              }, { disabled: plan.id === state.selectedCourseSeatPlanId });
+              appendAction('⭐', plan.isCurrent ? 'Standardzuordnung aufheben' : 'Als Standard festlegen', () => {
+                if (plan.isCurrent) {
+                  requestCourseSeatplanSave('deactivate', plan.id);
+                } else {
                   void confirmAndRequestCourseSeatplanAction('activate', plan.id);
-                });
-              }
+                }
+              }, { classes: plan.isCurrent ? ['course-seatplan-unset-standard'] : [] });
               appendAction('⚙️', 'Raum und Stunden zuordnen', () => openCourseSeatPlanSettings(plan),
-                isCourseGradeMode() || Boolean(state.pendingCourseGradeConfigRequestId));
+                { disabled: isCourseGradeMode() || Boolean(state.pendingCourseGradeConfigRequestId) });
+              appendAction('🗑️', 'Sitzplan löschen', () => {
+                void confirmAndRequestCourseSeatplanAction('delete', plan.id, dateLabel);
+              }, { classes: ['danger-action', 'course-seatplan-delete'] });
               row.append(label, actions);
               els.courseSeatplansList.append(row);
             });
@@ -1883,7 +1886,7 @@ import {
             const courseName = String(detail?.courseName || 'Kurs');
             const plan = detail?.plan && typeof detail.plan === 'object' ? detail.plan : null;
             if (!plan) {
-              showMessage(`„${courseName}“ hat noch keinen gespeicherten Sitzplan.`, 'warn', { presentation: 'toast' });
+              showMessage(`„${courseName}“ hat keinen Standardsitzplan.`, 'warn', { presentation: 'toast' });
               updateCourseSeatplanUi();
               return;
             }
@@ -2219,7 +2222,7 @@ import {
             if (detail.ok) {
               showMessage(detail.message || 'Sitzplan im Notenmodul gespeichert.', 'success', { presentation: 'toast' });
               state.courseSeatPlans = Array.isArray(detail.seatPlans) ? detail.seatPlans : state.courseSeatPlans;
-              if (pending.action !== 'settings' && isCourseGradeMode()) {
+              if (['create', 'activate', 'delete'].includes(pending.action) && isCourseGradeMode()) {
                 resetCourseGradeMode();
                 requestShellChromeCollapsed(false);
               }

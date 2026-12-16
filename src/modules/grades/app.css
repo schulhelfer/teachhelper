@@ -8036,15 +8036,13 @@
 
         .grade-accommodation-card-head {
           display: grid;
-          grid-template-columns: minmax(0, 1fr) 2.35rem;
-          gap: 0.62rem;
-          align-items: start;
+          grid-template-columns: minmax(0, 1fr) auto;
+          gap: 0.3rem 0.62rem;
+          align-items: center;
         }
 
-        .grade-accommodation-student-field,
+        .grade-accommodation-card-head,
         .grade-accommodation-text-field {
-          display: grid;
-          gap: 0.3rem;
           min-width: 0;
           color: var(--text-secondary-contrast);
           font-size: 0.84rem;
@@ -8052,7 +8050,12 @@
           letter-spacing: 0.02em;
         }
 
-        .grade-accommodation-student-field input,
+        .grade-accommodation-text-field {
+          display: grid;
+          gap: 0.3rem;
+        }
+
+        .grade-accommodation-combobox input,
         .grade-accommodation-text-field textarea {
           font-size: 0.95rem;
           font-weight: 500;
@@ -8060,30 +8063,19 @@
           color: var(--text-strong);
         }
 
-        .grade-accommodation-student-field {
-          justify-items: start;
-        }
-
         .grade-accommodation-combobox {
+          grid-column: 1 / -1;
           position: relative;
-          width: fit-content;
-          max-width: 100%;
-          min-width: 0;
         }
 
         .grade-accommodation-combobox input {
-          width: 11rem;
-          max-width: 100%;
-          min-width: 0;
+          width: 100%;
         }
 
         .grade-accommodation-options {
           position: absolute;
-          inset-inline-start: 0;
+          inset-inline: 0;
           top: calc(100% + 2px);
-          min-width: 11rem;
-          width: max-content;
-          max-width: min(22rem, 60vw);
           z-index: 5;
           display: grid;
           gap: 1px;
@@ -8115,6 +8107,7 @@
           font-weight: 500;
           letter-spacing: 0;
           line-height: 1.3;
+          overflow-wrap: anywhere;
           cursor: pointer;
         }
 
@@ -8154,7 +8147,6 @@
           height: 2.35rem;
           min-height: 2.35rem;
           padding: 0;
-          align-self: end;
         }
 
         .grade-accommodation-empty {
@@ -8162,12 +8154,6 @@
           font-size: 0.86rem;
           font-weight: 700;
           line-height: 1.25;
-        }
-
-        @media (max-width: 560px) {
-          .grade-accommodation-card-head {
-            grid-template-columns: minmax(0, 1fr) 2.45rem;
-          }
         }
 
         .grade-simulation-controls {
