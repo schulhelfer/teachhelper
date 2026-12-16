@@ -679,6 +679,32 @@
           text-align: center;
         }
 
+        .grade-transfer-exam-filters,
+        .grade-transfer-exam-filter-actions {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 0.4rem 0.9rem;
+        }
+
+        .grade-transfer-exam-filter {
+          display: inline-flex;
+          align-items: center;
+          gap: 0.35rem;
+          color: var(--text-strong);
+          font-size: 0.92rem;
+          cursor: pointer;
+        }
+
+        .grade-transfer-exam-filter-actions {
+          gap: 0.5rem;
+        }
+
+        .grade-transfer-step .grade-transfer-hint {
+          color: var(--muted);
+          font-size: 0.84rem;
+        }
+
         .grade-transfer-segment-control {
           position: relative;
           isolation: isolate;

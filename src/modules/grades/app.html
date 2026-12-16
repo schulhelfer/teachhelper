@@ -1028,7 +1028,42 @@
           </div>
         </section>
         <section class="grade-transfer-step">
-          <p>4. Kopiere die <strong>ausgewählte Notenspalte</strong> über folgenden Button in Deine
+          <p>4. Wähle die <strong>Abitur-Prüfungsfächer</strong> aus, deren Noten übertragen werden:</p>
+          <div class="grade-transfer-exam-filters" role="group" aria-label="Abitur-Prüfungsfächer">
+            <label class="grade-transfer-exam-filter">
+              <input type="checkbox" data-grade-transfer-exam-filter="1" value="P1" checked>
+              <span>P1</span>
+            </label>
+            <label class="grade-transfer-exam-filter">
+              <input type="checkbox" data-grade-transfer-exam-filter="1" value="P2" checked>
+              <span>P2</span>
+            </label>
+            <label class="grade-transfer-exam-filter">
+              <input type="checkbox" data-grade-transfer-exam-filter="1" value="P3" checked>
+              <span>P3</span>
+            </label>
+            <label class="grade-transfer-exam-filter">
+              <input type="checkbox" data-grade-transfer-exam-filter="1" value="P4" checked>
+              <span>P4</span>
+            </label>
+            <label class="grade-transfer-exam-filter">
+              <input type="checkbox" data-grade-transfer-exam-filter="1" value="P5" checked>
+              <span>P5</span>
+            </label>
+            <label class="grade-transfer-exam-filter">
+              <input type="checkbox" data-grade-transfer-exam-filter="1" value="none" checked>
+              <span>Nicht-Prüflinge</span>
+            </label>
+          </div>
+          <div class="grade-transfer-exam-filter-actions">
+            <button type="button" id="grade-transfer-exam-filter-select-all" class="ghost">Alle auswählen</button>
+            <button type="button" id="grade-transfer-exam-filter-clear" class="ghost">Alle abwählen</button>
+          </div>
+          <p class="grade-transfer-hint">Notenfelder nicht ausgewählter Lernender bleiben unverändert. Dafür wird
+            das aktuelle Lesezeichen aus 0b. benötigt.</p>
+        </section>
+        <section class="grade-transfer-step">
+          <p>5. Kopiere die <strong>ausgewählte Notenspalte</strong> über folgenden Button in Deine
             Zwischenablage/Clipboard:</p>
           <div class="button-row dialog-actions">
             <button id="grade-transfer-submit" type="submit" class="grade-transfer-submit">Noten in
@@ -1036,12 +1071,12 @@
           </div>
         </section>
         <section class="grade-transfer-step">
-          <p>5. Lege im Schulmanager einen <strong>Sammelnoteneintrag</strong> an oder öffne in AbiWeb die
+          <p>6. Lege im Schulmanager einen <strong>Sammelnoteneintrag</strong> an oder öffne in AbiWeb die
             <strong>Halbjahresleistungen</strong>.
           </p>
         </section>
         <section class="grade-transfer-step">
-          <p>6. Klicke auf das <strong>Lesezeichen</strong> "Schulmanager/AbiWeb-Import" (Safari: anschließend auf
+          <p>7. Klicke auf das <strong>Lesezeichen</strong> "Schulmanager/AbiWeb-Import" (Safari: anschließend auf
             "Einsetzen").</p>
         </section>
         <p class="grade-transfer-warning">Kontrolliere das Ergebnis: Die Übernahme erfolgt anhand

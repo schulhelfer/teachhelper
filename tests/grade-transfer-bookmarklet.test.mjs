@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
-import { runInNewContext } from 'node:vm';
+import {
+  SKIP_VALUE,
+  TARGET_ORIGIN,
+  runInputFieldAdapterCode,
+  runPopupTableAdapterCode,
+} from './helpers/grade-transfer-adapters.mjs';
 
 const source = await readFile(new URL('../src/modules/grades/app.js', import.meta.url), 'utf8');
 
@@ -14,123 +19,26 @@ function getBookmarkletAdapterCode(methodName, replacements = {}) {
   );
 }
 
-const TARGET_ORIGIN = 'https://beispiel.test';
-
-async function runInputFieldAdapter(valueCount, fieldCount, startIndex = 0) {
-  const fields = Array.from({ length: fieldCount }, () => ({
-    offsetParent: true,
-    disabled: false,
-    readOnly: false,
-    type: 'text',
-    dispatchedEvents: [],
-    dispatchEvent(event) {
-      this.dispatchedEvents.push(event.type);
-    },
-  }));
-  const confirms = [];
-  const clipboardReads = [];
-  const values = Array.from({ length: valueCount }, (_, index) => String(index + 1));
-  const context = {
-    navigator: {
-      clipboard: {
-        async readText() {
-          clipboardReads.push(true);
-          return values.join(';');
-        },
-        async writeText() {},
-      },
-    },
-    document: {
-      querySelectorAll(selector) {
-        assert.equal(selector, 'input,textarea');
-        return fields;
-      },
-    },
-    location: { origin: TARGET_ORIGIN },
-    Event: class Event {
-      constructor(type) {
-        this.type = type;
-      }
-    },
-    confirm(message) {
-      confirms.push(message);
-      return true;
-    },
-  };
-  const code = getBookmarkletAdapterCode('buildInputFieldTransferAdapterCode', {
-    '${startIndex}': String(startIndex),
-  });
-  let error = null;
-  try {
-    await runInNewContext(`(${code})`, context)();
-  } catch (thrown) {
-    error = thrown;
-  }
-  return { confirms, fields, clipboardReads, error };
+function toValues(valuesOrCount) {
+  return Array.isArray(valuesOrCount)
+    ? valuesOrCount
+    : Array.from({ length: valuesOrCount }, (_, index) => String(index + 1));
 }
 
-async function runPopupTableAdapter(valueCount, fieldCount, clearClipboard = true) {
-  const values = Array.from({ length: valueCount }, (_, index) => String(index + 1));
-  const selectedValues = [];
-  const clipboardWrites = [];
-  let popup = null;
-  const fields = Array.from({ length: fieldCount }, (_, fieldIndex) => ({
-    click() {
-      popup = {
-        querySelectorAll(selector) {
-          assert.equal(selector, 'td');
-          return values.map((value) => ({
-            textContent: value,
-            click() {
-              selectedValues.push({ fieldIndex, value });
-              popup = null;
-            },
-          }));
-        },
-      };
-    },
-  }));
-  const confirms = [];
-  const clipboardReads = [];
-  const context = {
-    navigator: {
-      clipboard: {
-        async readText() {
-          clipboardReads.push(true);
-          return values.join(';');
-        },
-        async writeText(value) {
-          clipboardWrites.push(value);
-        },
-      },
-    },
-    document: {
-      querySelectorAll(selector) {
-        assert.equal(selector, '.abi-fields');
-        return fields;
-      },
-      querySelector(selector) {
-        assert.equal(selector, '.points-selector-popup');
-        return popup;
-      },
-      documentElement: {},
-    },
-    location: { origin: TARGET_ORIGIN },
-    confirm(message) {
-      confirms.push(message);
-      return confirms.length === 1 || clearClipboard;
-    },
-  };
+function runInputFieldAdapter(valuesOrCount, fieldCount, startIndex = 0) {
+  const code = getBookmarkletAdapterCode('buildInputFieldTransferAdapterCode', {
+    '${startIndex}': String(startIndex),
+    '${GRADE_TRANSFER_SKIP_VALUE}': SKIP_VALUE,
+  });
+  return runInputFieldAdapterCode(code, toValues(valuesOrCount), fieldCount);
+}
+
+function runPopupTableAdapter(valuesOrCount, fieldCount, clearClipboard = true) {
   const code = getBookmarkletAdapterCode('buildPopupTableTransferAdapterCode', {
     '${POPUP_TABLE_GRADE_FIELD_SELECTOR}': '.abi-fields',
+    '${GRADE_TRANSFER_SKIP_VALUE}': SKIP_VALUE,
   });
-  let error = null;
-  try {
-    await runInNewContext(`(${code})`, context)();
-  } catch (thrown) {
-    error = thrown;
-  }
-  return { clipboardWrites, confirms, selectedValues, clipboardReads, error };
+  return runPopupTableAdapterCode(code, toValues(valuesOrCount), fieldCount, clearClipboard);
 }
 
 test('the input-field adapter transfers only the shared amount for either count mismatch', async () => {
@@ -205,4 +113,56 @@ test('both adapters name the target page in the transfer confirmation', async ()
   assert.match(popupTable.confirms[0], new RegExp(`Zielseite: ${TARGET_ORIGIN}$`));
   assert.match(inputField.confirms[0], /^2 Punktwerte nach Schulmanager übertragen\?/);
   assert.match(popupTable.confirms[0], /^2 Punktwerte nach AbiWeb übertragen\?/);
+});
+
+const GAPPED_VALUES = [SKIP_VALUE, '12', SKIP_VALUE, SKIP_VALUE, '07'];
+
+test('the input-field adapter writes only the selected positions and leaves skipped fields untouched', async () => {
+  const { error, confirms, fields } = await runInputFieldAdapter(GAPPED_VALUES, 5);
+
+  assert.equal(error, null);
+  assert.deepEqual(fields.map((field) => field.value), [undefined, '12', undefined, undefined, '07']);
+  assert.deepEqual(fields.map((field) => field.dispatchedEvents.length), [0, 2, 0, 0, 2]);
+  assert.match(confirms[0], /^2 Punktwerte nach Schulmanager übertragen\?/);
+  assert.match(confirms[0], /3 Felder bleiben unverändert/);
+});
+
+test('the input-field adapter keeps the gap mapping after skipping leading page fields', async () => {
+  const { error, fields } = await runInputFieldAdapter(GAPPED_VALUES, 8, 3);
+
+  assert.equal(error, null);
+  assert.deepEqual(fields.map((field) => field.value), [
+    undefined, undefined, undefined,
+    undefined, '12', undefined, undefined, '07',
+  ]);
+});
+
+test('the input-field adapter counts only transferred values on a count mismatch with gaps', async () => {
+  const { confirms, fields } = await runInputFieldAdapter(GAPPED_VALUES, 4);
+
+  assert.match(confirms[0], /TeachHelper enthält 5 Werte/);
+  assert.match(confirms[0], /Nur 1 Punktwerte werden übertragen/);
+  assert.match(confirms[0], /3 Felder bleiben unverändert/);
+  assert.deepEqual(fields.map((field) => field.value), [undefined, '12', undefined, undefined]);
+});
+
+test('the popup-table adapter opens only the selected positions', async () => {
+  const { error, confirms, clickedFields, selectedValues } = await runPopupTableAdapter(GAPPED_VALUES, 5);
+
+  assert.equal(error, null);
+  assert.deepEqual(clickedFields, [1, 4]);
+  assert.deepEqual(selectedValues, [
+    { fieldIndex: 1, value: '12' },
+    { fieldIndex: 4, value: '07' },
+  ]);
+  assert.match(confirms[0], /^2 Punktwerte nach AbiWeb übertragen\?/);
+  assert.match(confirms[0], /3 Felder bleiben unverändert/);
+});
+
+test('both adapters keep the default confirmation without skipped values', async () => {
+  const inputField = await runInputFieldAdapter(['01', '02'], 2);
+  const popupTable = await runPopupTableAdapter(['01', '02'], 2);
+
+  assert.doesNotMatch(inputField.confirms[0], /unverändert/);
+  assert.doesNotMatch(popupTable.confirms[0], /unverändert/);
 });

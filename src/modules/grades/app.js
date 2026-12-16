@@ -235,6 +235,9 @@ const GRADE_RATIO_TOOLTIP = "Orange = Oberes Viertel der Notenstufe oder höchst
 const GRADE_SIDEBAR_LOCKED_TOOLTIP = "Notenmodul ist gesperrt";
 const GRADE_SKIPPED_PLACEHOLDER = "--";
 const GRADE_STUDENT_PERFORMANCE_FLAIRS = ["P1", "P2", "P3", "P4", "P5"];
+const GRADE_TRANSFER_NON_EXAM_FILTER = "none";
+const GRADE_TRANSFER_EXAM_FILTERS = [...GRADE_STUDENT_PERFORMANCE_FLAIRS, GRADE_TRANSFER_NON_EXAM_FILTER];
+const GRADE_TRANSFER_SKIP_VALUE = "~";
 const GRADE_ACCOMMODATION_TEXT_MAX_LENGTH = 500;
 const GRADE_EXPECTATION_HORIZON_COMMENT_MAX_LENGTH = 500;
 const GRADE_VAULT_PASSWORD_MIN_LENGTH = 12;
@@ -719,6 +722,15 @@ function normalizeGradeOccurrenceCategoryPolarity(value) {
 function normalizeGradePerformanceFlair(value) {
   const normalized = String(value || "").trim().toUpperCase();
   return GRADE_STUDENT_PERFORMANCE_FLAIRS.includes(normalized) ? normalized : "";
+}
+
+function getGradeTransferExamFilter(student) {
+  return normalizeGradePerformanceFlair(student?.performanceFlair) || GRADE_TRANSFER_NON_EXAM_FILTER;
+}
+
+function normalizeGradeTransferExamFilters(values) {
+  const selected = new Set(Array.from(values || [], (value) => String(value || "").trim()));
+  return GRADE_TRANSFER_EXAM_FILTERS.filter((filter) => selected.has(filter));
 }
 
 function buildGradeStudentNameMatchKey(lastName, firstName) {
@@ -3149,6 +3161,9 @@ class GradesApp {
       gradeTransferFirstGradeField: document.querySelector("#grade-transfer-first-grade-field"),
       gradeTransferBookmarkletLink: document.querySelector("#grade-transfer-bookmarklet-link"),
       gradeTransferSubmit: document.querySelector("#grade-transfer-submit"),
+      gradeTransferExamFilterInputs: document.querySelectorAll("[data-grade-transfer-exam-filter]"),
+      gradeTransferExamFilterSelectAll: document.querySelector("#grade-transfer-exam-filter-select-all"),
+      gradeTransferExamFilterClear: document.querySelector("#grade-transfer-exam-filter-clear"),
       groupPopulateDialog: document.querySelector("#group-populate-dialog"),
       groupPopulateDialogForm: document.querySelector("#group-populate-dialog-form"),
       groupPopulateDialogCancel: document.querySelector("#group-populate-dialog-cancel"),
@@ -6588,7 +6603,8 @@ class GradesApp {
       displaySystem,
       predicateSuffixes: this.gradeOverviewPredicateSuffixes !== false,
       firstGradeFieldIndex: 7,
-      transferColumnKey: String(options.transferColumnKey || "").trim()
+      transferColumnKey: String(options.transferColumnKey || "").trim(),
+      examFilters: [...GRADE_TRANSFER_EXAM_FILTERS]
     };
     this.syncGradeTransferDialogControls();
     this.resetGradeTransferSubmitButton();
@@ -6683,6 +6699,9 @@ class GradesApp {
   }
 
   async submitGradeTransferDialog() {
+    if (!this.getGradeTransferExamFilters().length) {
+      return;
+    }
     const input = this.refs.gradeTransferFirstGradeField;
     const parsedIndex = this.getGradeTransferFirstGradeFieldIndex();
     this.gradeTransferDialogState = {
@@ -6694,6 +6713,14 @@ class GradesApp {
     }
     this.updateGradeTransferBookmarkletCode();
     const values = this.buildGradeTransferColumnClipboardValues(this.gradeTransferDialogState);
+    if (values.length && values.every((value) => value === GRADE_TRANSFER_SKIP_VALUE)) {
+      await this.showInfoMessage(
+        "Im Kurs gibt es keine Lernenden mit einem ausgewählten Prüfungsfach.",
+        GRADE_TRANSFER_BOOKMARKLET_NAME,
+        { variant: "warn" }
+      );
+      return;
+    }
     await this.writeClipboardText(values.join(";"));
     this.markGradeTransferSubmitCopied();
   }
@@ -6713,6 +6740,22 @@ class GradesApp {
     this.gradeTransferDialogState = {
       ...this.gradeTransferDialogState,
       displaySystem
+    };
+    this.syncGradeTransferDialogControls();
+    this.resetGradeTransferSubmitButton();
+  }
+
+  getGradeTransferExamFilters() {
+    const filters = this.gradeTransferDialogState?.examFilters;
+    return filters === undefined
+      ? [...GRADE_TRANSFER_EXAM_FILTERS]
+      : normalizeGradeTransferExamFilters(filters);
+  }
+
+  setGradeTransferExamFilters(values) {
+    this.gradeTransferDialogState = {
+      ...this.gradeTransferDialogState,
+      examFilters: normalizeGradeTransferExamFilters(values)
     };
     this.syncGradeTransferDialogControls();
     this.resetGradeTransferSubmitButton();
@@ -6749,6 +6792,13 @@ class GradesApp {
       input.disabled = !isSchoolDisplay;
       input.checked = (input.value !== "false") === predicateSuffixes;
     });
+    const examFilters = new Set(this.getGradeTransferExamFilters());
+    this.refs.gradeTransferExamFilterInputs?.forEach((input) => {
+      input.checked = examFilters.has(input.value);
+    });
+    if (this.refs.gradeTransferSubmit) {
+      this.refs.gradeTransferSubmit.disabled = examFilters.size === 0;
+    }
 
     const input = this.refs.gradeTransferFirstGradeField;
     if (input) {
@@ -6772,11 +6822,11 @@ class GradesApp {
   }
 
   buildInputFieldTransferAdapterCode(startIndex) {
-    return `async()=>{let all=[...document.querySelectorAll('input,textarea')].filter(e=>e.offsetParent&&!e.disabled&&!e.readOnly&&!['hidden','submit','button','checkbox','radio'].includes(e.type)),f=all.slice(${startIndex});if(!f.length)throw new Error('Diese Seite hat '+all.length+' ausfüllbare Eingabefelder, die ersten ${startIndex} sollen übersprungen werden. Es bleibt keines zum Befüllen übrig — vermutlich ist das nicht die Noteneingabe. Abgebrochen, es wurde nichts geändert.');let c=await navigator.clipboard.readText();if(!c.length)throw new Error('Die TeachHelper-Punkteliste ist leer.');let v=c.split(';'),n=Math.min(v.length,f.length),m=(v.length===f.length?v.length+' Punktwerte nach Schulmanager übertragen?':'Anzahl stimmt nicht überein: TeachHelper enthält '+v.length+' Werte, Schulmanager zeigt '+f.length+' Eingabefelder. Nur '+n+' Punktwerte werden übertragen. Fortfahren?')+'\\n\\nZielseite: '+location.origin;if(!confirm(m))return;for(let i=0;i<n;i++){let e=f[i];e.value=v[i];e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}))}if(n&&confirm('Clipboard nach erfolgreicher Übertragung leeren?'))await navigator.clipboard.writeText('')}`;
+    return `async()=>{let all=[...document.querySelectorAll('input,textarea')].filter(e=>e.offsetParent&&!e.disabled&&!e.readOnly&&!['hidden','submit','button','checkbox','radio'].includes(e.type)),f=all.slice(${startIndex});if(!f.length)throw new Error('Diese Seite hat '+all.length+' ausfüllbare Eingabefelder, die ersten ${startIndex} sollen übersprungen werden. Es bleibt keines zum Befüllen übrig — vermutlich ist das nicht die Noteneingabe. Abgebrochen, es wurde nichts geändert.');let c=await navigator.clipboard.readText();if(!c.length)throw new Error('Die TeachHelper-Punkteliste ist leer.');let v=c.split(';'),n=Math.min(v.length,f.length),s=v.slice(0,n).filter(x=>x==='${GRADE_TRANSFER_SKIP_VALUE}').length,m=(v.length===f.length?(n-s)+' Punktwerte nach Schulmanager übertragen?':'Anzahl stimmt nicht überein: TeachHelper enthält '+v.length+' Werte, Schulmanager zeigt '+f.length+' Eingabefelder. Nur '+(n-s)+' Punktwerte werden übertragen. Fortfahren?')+(s?'\\n\\n'+s+' Felder bleiben unverändert (nicht ausgewählte Prüfungsfächer).':'')+'\\n\\nZielseite: '+location.origin;if(!confirm(m))return;for(let i=0;i<n;i++){if(v[i]==='${GRADE_TRANSFER_SKIP_VALUE}')continue;let e=f[i];e.value=v[i];e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}))}if(n&&confirm('Clipboard nach erfolgreicher Übertragung leeren?'))await navigator.clipboard.writeText('')}`;
   }
 
   buildPopupTableTransferAdapterCode() {
-    return `async()=>{let f=[...document.querySelectorAll('${POPUP_TABLE_GRADE_FIELD_SELECTOR}')];if(!f.length)throw new Error('Auf dieser Seite wurden keine AbiWeb-Notenfelder gefunden. Abgebrochen, es wurde nichts geändert.');let c=await navigator.clipboard.readText();if(!c.length)throw new Error('Die TeachHelper-Punkteliste ist leer.');let v=c.split(';'),n=Math.min(v.length,f.length),m=(v.length===f.length?v.length+' Punktwerte nach AbiWeb übertragen?':'Anzahl stimmt nicht überein: TeachHelper enthält '+v.length+' Werte, AbiWeb zeigt '+f.length+' Notenfelder. Nur '+n+' Punktwerte werden übertragen. Fortfahren?')+'\\n\\nZielseite: '+location.origin;if(!confirm(m))return;let w=(p,m)=>new Promise((r,j)=>{if(p()){r();return}let o=new MutationObserver(()=>{if(p()){clearTimeout(t);o.disconnect();r()}}),t=setTimeout(()=>{o.disconnect();j(new Error(m))},5000);o.observe(document.documentElement,{childList:true,subtree:true})});for(let i=0;i<n;i++){f[i].click();await w(()=>document.querySelector('.points-selector-popup'),'Das AbiWeb-Auswahlfenster für Eintrag '+(i+1)+' von '+n+' ('+v[i]+') wurde nicht innerhalb von 5 Sekunden geöffnet.');let p=document.querySelector('.points-selector-popup'),d=[...p.querySelectorAll('td')].find(e=>e.textContent.trim()===v[i]);if(!d)throw new Error('Punktwert '+v[i]+' für Eintrag '+(i+1)+' von '+n+' wurde im AbiWeb-Auswahlfenster nicht gefunden.');d.click();await w(()=>!document.querySelector('.points-selector-popup'),'Das AbiWeb-Auswahlfenster für Eintrag '+(i+1)+' von '+n+' ('+v[i]+') wurde nicht innerhalb von 5 Sekunden geschlossen.')}if(n&&confirm('Clipboard nach erfolgreicher Übertragung leeren?'))await navigator.clipboard.writeText('')}`;
+    return `async()=>{let f=[...document.querySelectorAll('${POPUP_TABLE_GRADE_FIELD_SELECTOR}')];if(!f.length)throw new Error('Auf dieser Seite wurden keine AbiWeb-Notenfelder gefunden. Abgebrochen, es wurde nichts geändert.');let c=await navigator.clipboard.readText();if(!c.length)throw new Error('Die TeachHelper-Punkteliste ist leer.');let v=c.split(';'),n=Math.min(v.length,f.length),s=v.slice(0,n).filter(x=>x==='${GRADE_TRANSFER_SKIP_VALUE}').length,m=(v.length===f.length?(n-s)+' Punktwerte nach AbiWeb übertragen?':'Anzahl stimmt nicht überein: TeachHelper enthält '+v.length+' Werte, AbiWeb zeigt '+f.length+' Notenfelder. Nur '+(n-s)+' Punktwerte werden übertragen. Fortfahren?')+(s?'\\n\\n'+s+' Felder bleiben unverändert (nicht ausgewählte Prüfungsfächer).':'')+'\\n\\nZielseite: '+location.origin;if(!confirm(m))return;let w=(p,m)=>new Promise((r,j)=>{if(p()){r();return}let o=new MutationObserver(()=>{if(p()){clearTimeout(t);o.disconnect();r()}}),t=setTimeout(()=>{o.disconnect();j(new Error(m))},5000);o.observe(document.documentElement,{childList:true,subtree:true})});for(let i=0;i<n;i++){if(v[i]==='${GRADE_TRANSFER_SKIP_VALUE}')continue;f[i].click();await w(()=>document.querySelector('.points-selector-popup'),'Das AbiWeb-Auswahlfenster für Eintrag '+(i+1)+' von '+n+' ('+v[i]+') wurde nicht innerhalb von 5 Sekunden geöffnet.');let p=document.querySelector('.points-selector-popup'),d=[...p.querySelectorAll('td')].find(e=>e.textContent.trim()===v[i]);if(!d)throw new Error('Punktwert '+v[i]+' für Eintrag '+(i+1)+' von '+n+' wurde im AbiWeb-Auswahlfenster nicht gefunden.');d.click();await w(()=>!document.querySelector('.points-selector-popup'),'Das AbiWeb-Auswahlfenster für Eintrag '+(i+1)+' von '+n+' ('+v[i]+') wurde nicht innerhalb von 5 Sekunden geschlossen.')}if(n&&confirm('Clipboard nach erfolgreicher Übertragung leeren?'))await navigator.clipboard.writeText('')}`;
   }
 
   buildGradeTransferBookmarkletCode() {
@@ -6943,10 +6993,15 @@ class GradesApp {
     if (!course || !column || !this.canAccessGradeVault() || !this.isGradeCourseLoaded(course.id)) {
       return [];
     }
+    const examFilters = new Set(state.examFilters === undefined
+      ? GRADE_TRANSFER_EXAM_FILTERS
+      : normalizeGradeTransferExamFilters(state.examFilters));
     return this
       .getSortedGradeStudentsForNameOrder(this.store.listGradeStudents(course.id), state.nameOrder || "last")
       .filter((student) => !student?.isPlaceholder && Number(student?.id || 0) > 0)
-      .map((student) => this.getGradeTransferCellValue(course, student, column, state));
+      .map((student) => (examFilters.has(getGradeTransferExamFilter(student))
+        ? this.getGradeTransferCellValue(course, student, column, state)
+        : GRADE_TRANSFER_SKIP_VALUE));
   }
 
   _courseDialogExistingColors(excludeCourseId = null) {
@@ -12822,6 +12877,19 @@ class GradesApp {
     });
     this.refs.gradeTransferFirstGradeField?.addEventListener("change", () => {
       this.syncGradeTransferFirstGradeFieldFromInput();
+    });
+    this.refs.gradeTransferExamFilterInputs?.forEach((input) => {
+      input.addEventListener("change", () => {
+        this.setGradeTransferExamFilters(
+          Array.from(this.refs.gradeTransferExamFilterInputs, (item) => (item.checked ? item.value : ""))
+        );
+      });
+    });
+    this.refs.gradeTransferExamFilterSelectAll?.addEventListener("click", () => {
+      this.setGradeTransferExamFilters(GRADE_TRANSFER_EXAM_FILTERS);
+    });
+    this.refs.gradeTransferExamFilterClear?.addEventListener("click", () => {
+      this.setGradeTransferExamFilters([]);
     });
     this.refs.gradeTransferBookmarkletLink?.addEventListener("click", (event) => {
       event.preventDefault();
