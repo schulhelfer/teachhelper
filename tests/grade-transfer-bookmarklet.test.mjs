@@ -140,7 +140,7 @@ test('the input-field adapter keeps the gap mapping after skipping leading page 
 test('the input-field adapter counts only transferred values on a count mismatch with gaps', async () => {
   const { confirms, fields } = await runInputFieldAdapter(GAPPED_VALUES, 4);
 
-  assert.match(confirms[0], /TeachHelper enthält 5 Werte/);
+  assert.match(confirms[0], /TeachHelper enthält 5 Zeilen \(2 mit Punktwert\), Schulmanager zeigt 4/);
   assert.match(confirms[0], /Nur 1 Punktwerte werden übertragen/);
   assert.match(confirms[0], /3 Felder bleiben unverändert/);
   assert.deepEqual(fields.map((field) => field.value), [undefined, '12', undefined, undefined]);
