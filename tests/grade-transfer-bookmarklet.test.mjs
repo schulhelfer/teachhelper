@@ -166,3 +166,46 @@ test('both adapters keep the default confirmation without skipped values', async
   assert.doesNotMatch(inputField.confirms[0], /unverändert/);
   assert.doesNotMatch(popupTable.confirms[0], /unverändert/);
 });
+
+const VALUES_WITH_MISSING_GRADES = ['11', '', SKIP_VALUE, '', '07'];
+
+test('the input-field adapter leaves fields without a TeachHelper grade untouched', async () => {
+  const { error, confirms, fields } = await runInputFieldAdapter(VALUES_WITH_MISSING_GRADES, 5);
+
+  assert.equal(error, null);
+  assert.deepEqual(fields.map((field) => field.value), ['11', undefined, undefined, undefined, '07']);
+  assert.deepEqual(fields.map((field) => field.dispatchedEvents.length), [2, 0, 0, 0, 2]);
+  assert.match(confirms[0], /^2 Punktwerte nach Schulmanager übertragen\?/);
+});
+
+test('the popup-table adapter continues after fields without a TeachHelper grade', async () => {
+  const { error, confirms, clickedFields, selectedValues } = await runPopupTableAdapter(VALUES_WITH_MISSING_GRADES, 5);
+
+  assert.equal(error, null);
+  assert.deepEqual(clickedFields, [0, 4]);
+  assert.deepEqual(selectedValues, [
+    { fieldIndex: 0, value: '11' },
+    { fieldIndex: 4, value: '07' },
+  ]);
+  assert.match(confirms[0], /^2 Punktwerte nach AbiWeb übertragen\?/);
+});
+
+test('both adapters report missing grades separately from unselected exam subjects', async () => {
+  for (const run of [runInputFieldAdapter, runPopupTableAdapter]) {
+    const matching = await run(VALUES_WITH_MISSING_GRADES, 5);
+    assert.match(matching.confirms[0], /1 Felder bleiben unverändert \(nicht ausgewählte Prüfungsfächer\)\./);
+    assert.match(matching.confirms[0], /2 Felder bleiben unverändert \(keine Note in TeachHelper\)\./);
+
+    const mismatch = await run(VALUES_WITH_MISSING_GRADES, 4);
+    assert.match(mismatch.confirms[0], /TeachHelper enthält 5 Zeilen \(2 mit Punktwert\)/);
+    assert.match(mismatch.confirms[0], /Nur 1 Punktwerte werden übertragen/);
+  }
+});
+
+test('both adapters abort before confirming when no grade is available', async () => {
+  for (const run of [runInputFieldAdapter, runPopupTableAdapter]) {
+    const { error, confirms } = await run(['', SKIP_VALUE, ''], 3);
+    assert.match(error?.message || '', /enthält keine Punktwerte/);
+    assert.deepEqual(confirms, []);
+  }
+});

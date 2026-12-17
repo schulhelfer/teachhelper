@@ -152,6 +152,10 @@ test('the AbiWeb adapter fills the chosen column and lists only selected learner
       cancelled: await run({ answer: null, clipboard: gapped }),
       invalid: await run({ answer: '9', clipboard: gapped }),
       missingCell: await run({ answer: '1', clipboard: gapped, form: { missingCell: { row: 1, column: 0 } } }),
+      missingGrade: await run({ answer: '1', clipboard: '12;;~;07' }),
+      missingGradeAndCell: await run({
+        answer: '1', clipboard: '12;;~;07', form: { missingCell: { row: 1, column: 0 } },
+      }),
       courseDetail: await run({
         clipboard: gapped,
         form: { component: 'course-detail', rowCount: 6, clickableColumns: [0] },
@@ -190,6 +194,13 @@ test('the AbiWeb adapter fills the chosen column and lists only selected learner
   assert.match(result.missingCell.error, /Zeile 2 hat in Spalte 2 kein Notenfeld\. Abgebrochen, es wurde nichts geändert\./);
   assert.deepEqual(result.missingCell.confirms, []);
   assert.deepEqual(result.missingCell.grid, empty);
+
+  for (const transfer of [result.missingGrade, result.missingGradeAndCell]) {
+    assert.equal(transfer.error, null);
+    assert.match(transfer.confirms[0], /^2 Punktwerte nach AbiWeb übertragen\?/);
+    assert.match(transfer.confirms[0], /1 Felder bleiben unverändert \(keine Note in TeachHelper\)\./);
+    assert.deepEqual(transfer.grid, column(3, 0, ['12', '', '07']));
+  }
 
   const { courseDetail } = result;
   assert.equal(courseDetail.error, null);
